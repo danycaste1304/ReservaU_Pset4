@@ -12,7 +12,7 @@ Partimos de la [implementación del PSet 3 de Daniela Castellanos](https://githu
 - **El reloj es simulado.** Las reglas que dependen del tiempo se pueden probar sin esperar.
 - **Hay 17 escenarios con verificaciones** en `simulacion.py`, que sirven de punto de partida para las pruebas automatizadas.
 
-El código se trasladó a la raíz del repositorio sin modificar su contenido.
+El código se trasladó a la raíz del repositorio. El único cambio está en `adaptadores/repositorios.py`: el repositorio SQLite ahora cierra sus conexiones, porque en Windows las conexiones abiertas impedían terminar la simulación. `dominio/` y `casos_de_uso/` no se modificaron.
 
 ## Estructura
 

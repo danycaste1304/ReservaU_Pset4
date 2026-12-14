@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -96,7 +97,7 @@ class RepositorioSQLite:
     def __init__(self, ruta):
         self.ruta = str(Path(ruta))
         self.lecturas_disponibilidad = 0
-        with self._conexion() as c:
+        with closing(self._conexion()) as c, c:
             c.executescript("""
                 CREATE TABLE IF NOT EXISTS reservas (
                     id TEXT PRIMARY KEY, estudiante TEXT, recurso TEXT, ocupados TEXT,
@@ -173,16 +174,16 @@ class RepositorioSQLite:
 
     def disponible(self, recursos, franja):
         self.lecturas_disponibilidad += 1
-        with self._conexion() as c:
+        with closing(self._conexion()) as c, c:
             return all(self._calendario(c, recurso).disponible(franja) for recurso in recursos)
 
     def obtener(self, identificador):
-        with self._conexion() as c:
+        with closing(self._conexion()) as c, c:
             fila = c.execute("SELECT * FROM reservas WHERE id=?", (identificador,)).fetchone()
             return self._reserva(fila) if fila else None
 
     def listar_estudiante(self, estudiante):
-        with self._conexion() as c:
+        with closing(self._conexion()) as c, c:
             return tuple(self._reserva(row) for row in c.execute(
                 "SELECT * FROM reservas WHERE estudiante=? ORDER BY inicio", (estudiante,)))
 
@@ -229,7 +230,7 @@ class RepositorioSQLite:
             c.close()
 
     def historial(self, sede, inicio, fin):
-        with self._conexion() as c:
+        with closing(self._conexion()) as c, c:
             return tuple(self._reserva(row) for row in c.execute(
                 "SELECT * FROM reservas WHERE recurso LIKE ? AND inicio>=? AND inicio<?",
                 (sede + '%', inicio.isoformat(), fin.isoformat())))
