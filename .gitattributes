@@ -1,0 +1,7 @@
+# Mismos finales de línea en Windows, macOS, Linux y Docker.
+* text=auto eol=lf
+
+# Git no debe modificar estos archivos.
+*.pdf binary
+*.png binary
+*.jpg binary
