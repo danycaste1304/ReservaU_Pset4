@@ -1,5 +1,6 @@
-import hashlib
+from datetime import datetime
 from decimal import InvalidOperation
+import hashlib
 import json
 import os
 from typing import Optional
@@ -10,12 +11,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from adaptadores.api import fecha_hora, franja_del_cuerpo, presentar
-from dominio.modelo import Dinero
 from adaptadores.infraestructura import (
     AlmacenIdempotencia,
     ErrorClaveReutilizada,
     RespuestaPerdida,
 )
+from dominio.modelo import CanchaPrincipal, Dinero, Franja, Recurso
 
 
 def crear_app(servicio, idempotencia=None):
@@ -40,6 +41,15 @@ def crear_app(servicio, idempotencia=None):
                 content={"error": "Solicitud inválida"},
             )
         return await request_validation_exception_handler(request, error)
+
+    def _procesar_franjas_liberadas():
+        cola = getattr(servicio, "franjas_liberadas", None)
+        pendientes = len(getattr(cola, "pendientes", ()))
+        for _ in range(pendientes):
+            try:
+                cola.procesar_uno(servicio.procesar_franja_liberada)
+            except Exception:
+                break
 
     def listar(version: str, authorization: Optional[str]):
         try:
@@ -169,6 +179,7 @@ def crear_app(servicio, idempotencia=None):
                 identificador,
                 (cuerpo or {}).get("administrativo", False),
             )
+            _procesar_franjas_liberadas()
             return presentar(reserva, "v2")
         except PermissionError as exc:
             return JSONResponse(status_code=403, content={"error": str(exc)})
@@ -222,5 +233,324 @@ def crear_app(servicio, idempotencia=None):
             return servicio.iniciar_sesion(cuerpo["email"], cuerpo["clave"])
         except (ValueError, KeyError, TypeError) as exc:
             return JSONResponse(status_code=409, content={"error": str(exc)})
+
+    @app.get("/v2/usuarios")
+    def listar_usuarios_v2():
+        registro = servicio.usuarios
+        lock = getattr(registro, "_lock", None)
+        if lock is not None:
+            with lock:
+                valores = list(registro._usuarios.values())
+        else:
+            valores = list(registro._usuarios.values())
+        return {
+            "usuarios": [
+                {"email": u.email, "rol": u.rol, "equipo": u.equipo}
+                for u in valores
+            ]
+        }
+
+    @app.get("/v2/espacios")
+    def listar_espacios_v2(authorization: Optional[str] = Header(default=None)):
+        try:
+            servicio._usuario(authorization)
+            nodos = []
+            for nodo in servicio.nodos.values():
+                es_recurso = isinstance(nodo, Recurso)
+                nodos.append({
+                    "id": nodo.id,
+                    "nombre": nodo.nombre,
+                    "sede": nodo.sede,
+                    "reservable": es_recurso,
+                    "tipo": nodo.tipo if es_recurso else "espacio",
+                    "asociado_a": nodo.asociado_a if es_recurso else None,
+                    "habilitado": nodo.habilitado if es_recurso else True,
+                    "tiene_mitades": isinstance(nodo, CanchaPrincipal),
+                    "horarios_permitidos": [
+                        {
+                            "inicio": h.inicio.strftime("%H:%M"),
+                            "fin": h.fin.strftime("%H:%M"),
+                        }
+                        for h in (nodo.horarios_permitidos if es_recurso else ())
+                    ],
+                    "hijos": [hijo.id for hijo in nodo.hijos],
+                })
+            return {"nodos": nodos}
+        except PermissionError as exc:
+            return JSONResponse(status_code=403, content={"error": str(exc)})
+
+    @app.get("/v2/disponibilidad")
+    def disponibilidad_v2(
+        nodo_id: str,
+        inicio: str,
+        fin: str,
+        authorization: Optional[str] = Header(default=None),
+    ):
+        try:
+            franja = Franja(fecha_hora(inicio), fecha_hora(fin))
+            return {"recursos": servicio.buscar(authorization, nodo_id, franja)}
+        except PermissionError as exc:
+            return JSONResponse(status_code=403, content={"error": str(exc)})
+        except (ValueError, KeyError, TypeError) as exc:
+            return JSONResponse(status_code=409, content={"error": str(exc)})
+
+    @app.post("/v2/lista-espera")
+    def unirse_espera_v2(
+        cuerpo: dict,
+        authorization: Optional[str] = Header(default=None),
+    ):
+        try:
+            tramo = Franja(
+                fecha_hora(cuerpo["inicio"]),
+                fecha_hora(cuerpo["fin"]),
+            )
+            posicion = servicio.unirse_espera(
+                authorization, cuerpo["recurso"], tramo
+            )
+            return JSONResponse(status_code=201, content={"posicion": posicion})
+        except PermissionError as exc:
+            return JSONResponse(status_code=403, content={"error": str(exc)})
+        except (ValueError, KeyError, TypeError) as exc:
+            return JSONResponse(status_code=409, content={"error": str(exc)})
+
+    @app.get("/v2/ofertas")
+    def listar_ofertas_v2(authorization: Optional[str] = Header(default=None)):
+        try:
+            usuario = servicio._usuario(authorization)
+            servicio.vencer_ofertas()
+            with servicio.lista._lock:
+                ofertas = [
+                    {
+                        "id": o.id,
+                        "recurso": o.recurso,
+                        "inicio": o.franja.inicio.isoformat(),
+                        "fin": o.franja.fin.isoformat(),
+                        "emitida_en": o.emitida_en.isoformat(),
+                        "vence_en": o.vence_en.isoformat(),
+                        "estado": o.estado,
+                    }
+                    for o in servicio.lista._ofertas.values()
+                    if o.estudiante == usuario.email and o.estado == "ABIERTA"
+                ]
+            return {"ofertas": ofertas}
+        except PermissionError as exc:
+            return JSONResponse(status_code=403, content={"error": str(exc)})
+
+    @app.post("/v2/ofertas/{identificador}/aceptar")
+    def aceptar_oferta_v2(
+        identificador: str,
+        authorization: Optional[str] = Header(default=None),
+        idempotency_key: Optional[str] = Header(default=None),
+    ):
+        try:
+            servicio._usuario(authorization)
+            ruta_clave = f"/v2/ofertas/aceptar:{authorization}"
+            texto = json.dumps({"oferta_id": identificador}, sort_keys=True)
+
+            def accion():
+                oferta = servicio.lista.obtener_oferta(identificador)
+                if not oferta:
+                    raise ValueError("Oferta no encontrada")
+                id_fijo = None
+                if idempotency_key:
+                    datos_clave = (
+                        f"/v2/ofertas/{identificador}/aceptar:"
+                        f"{authorization}:{idempotency_key}"
+                    )
+                    id_fijo = hashlib.sha256(
+                        datos_clave.encode()
+                    ).hexdigest()[:12]
+                reserva = servicio.reservar(
+                    authorization,
+                    oferta.recurso,
+                    oferta.franja,
+                    oferta_id=identificador,
+                    id_reserva=id_fijo,
+                )
+                return 201, presentar(reserva, "v2")
+
+            if idempotency_key:
+                estado, datos = idempotencia.ejecutar(
+                    ruta_clave,
+                    idempotency_key,
+                    texto,
+                    accion,
+                )
+            else:
+                estado, datos = accion()
+            return JSONResponse(status_code=estado, content=datos)
+        except ErrorClaveReutilizada as exc:
+            return JSONResponse(status_code=422, content={"error": str(exc)})
+        except RespuestaPerdida as exc:
+            return JSONResponse(status_code=503, content={"error": str(exc)})
+        except PermissionError as exc:
+            return JSONResponse(status_code=403, content={"error": str(exc)})
+        except (ValueError, KeyError, TypeError) as exc:
+            return JSONResponse(status_code=409, content={"error": str(exc)})
+
+    @app.post("/v2/reservas-recurrentes")
+    def crear_recurrente_v2(
+        cuerpo: dict,
+        authorization: Optional[str] = Header(default=None),
+        idempotency_key: Optional[str] = Header(default=None),
+    ):
+        try:
+            servicio._usuario(authorization)
+            texto = json.dumps(cuerpo, sort_keys=True)
+
+            def accion():
+                franja = Franja(
+                    fecha_hora(cuerpo["inicio"]),
+                    fecha_hora(cuerpo["fin"]),
+                )
+                reservas = servicio.reservar_recurrente(
+                    authorization,
+                    cuerpo["recurso"],
+                    franja,
+                    cuerpo["semanas"],
+                    cuerpo.get("equipos", ()),
+                    cuerpo.get("notas", ""),
+                )
+                return 201, {"reservas": [presentar(r, "v2") for r in reservas]}
+
+            if idempotency_key:
+                estado, datos = idempotencia.ejecutar(
+                    "/v2/reservas-recurrentes:" + authorization,
+                    idempotency_key,
+                    texto,
+                    accion,
+                )
+            else:
+                estado, datos = accion()
+            return JSONResponse(status_code=estado, content=datos)
+        except ErrorClaveReutilizada as exc:
+            return JSONResponse(status_code=422, content={"error": str(exc)})
+        except PermissionError as exc:
+            return JSONResponse(status_code=403, content={"error": str(exc)})
+        except (ValueError, KeyError, TypeError) as exc:
+            return JSONResponse(status_code=409, content={"error": str(exc)})
+
+    @app.get("/v2/admin/reservas")
+    def listar_reservas_admin_v2(
+        sede: Optional[str] = None,
+        inicio: Optional[str] = None,
+        fin: Optional[str] = None,
+        authorization: Optional[str] = Header(default=None),
+    ):
+        try:
+            servicio._usuario(authorization, admin=True)
+            sedes = (
+                (sede,)
+                if sede
+                else tuple(sorted({r.sede for r in servicio.recursos.values()}))
+            )
+            dt_inicio = fecha_hora(inicio) if inicio else datetime(2000, 1, 1)
+            dt_fin = fecha_hora(fin) if fin else datetime(2100, 1, 1)
+            reservas = []
+            for s in sedes:
+                for r in servicio.repo.historial(s, dt_inicio, dt_fin):
+                    datos = presentar(r, "v2")
+                    datos.update({
+                        "estudiante": r.estudiante,
+                        "tipo": r.tipo,
+                        "serie": r.serie,
+                        "notas": r.notas,
+                    })
+                    reservas.append(datos)
+            return {"reservas": reservas}
+        except PermissionError as exc:
+            return JSONResponse(status_code=403, content={"error": str(exc)})
+        except (ValueError, KeyError, TypeError) as exc:
+            return JSONResponse(status_code=409, content={"error": str(exc)})
+
+    @app.post("/v2/bloqueos")
+    def crear_bloqueo_v2(
+        cuerpo: dict,
+        authorization: Optional[str] = Header(default=None),
+    ):
+        try:
+            franjas = [
+                Franja(fecha_hora(x["inicio"]), fecha_hora(x["fin"]))
+                for x in cuerpo["franjas"]
+            ]
+            recursos_ids = cuerpo.get("recursos") or (
+                [cuerpo["recurso"]] if cuerpo.get("recurso") else []
+            )
+            anuladas = servicio.bloquear(
+                authorization,
+                recursos_ids,
+                franjas,
+                cuerpo["motivo"],
+                cuerpo.get("equipo_montaje", ()),
+            )
+            return {"anuladas": [r.id for r in anuladas]}
+        except PermissionError as exc:
+            return JSONResponse(status_code=403, content={"error": str(exc)})
+        except (ValueError, KeyError, TypeError) as exc:
+            return JSONResponse(status_code=409, content={"error": str(exc)})
+
+    @app.patch("/v2/recursos/{recurso_id}")
+    def gestionar_recurso_v2(
+        recurso_id: str,
+        cuerpo: dict,
+        authorization: Optional[str] = Header(default=None),
+    ):
+        try:
+            horario = (
+                Franja(
+                    fecha_hora(cuerpo["horario"]["inicio"]),
+                    fecha_hora(cuerpo["horario"]["fin"]),
+                )
+                if cuerpo.get("horario")
+                else None
+            )
+            return servicio.gestionar_recurso(
+                authorization,
+                recurso_id,
+                cuerpo.get("habilitado"),
+                horario,
+            )
+        except PermissionError as exc:
+            return JSONResponse(status_code=403, content={"error": str(exc)})
+        except (ValueError, KeyError, TypeError) as exc:
+            return JSONResponse(status_code=409, content={"error": str(exc)})
+
+    @app.post("/v2/prioridades")
+    def asignar_prioridad_v2(
+        cuerpo: dict,
+        authorization: Optional[str] = Header(default=None),
+    ):
+        try:
+            return servicio.asignar_prioridad(
+                authorization, cuerpo["email"], cuerpo["equipo"]
+            )
+        except PermissionError as exc:
+            return JSONResponse(status_code=403, content={"error": str(exc)})
+        except (ValueError, KeyError, TypeError) as exc:
+            return JSONResponse(status_code=409, content={"error": str(exc)})
+
+    @app.get("/v2/reportes/ocupacion")
+    def reporte_ocupacion_v2(
+        sede: str,
+        inicio: str,
+        fin: str,
+        authorization: Optional[str] = Header(default=None),
+    ):
+        try:
+            return servicio.reporte(
+                authorization, sede, fecha_hora(inicio), fecha_hora(fin)
+            )
+        except PermissionError as exc:
+            return JSONResponse(status_code=403, content={"error": str(exc)})
+        except (ValueError, KeyError, TypeError) as exc:
+            return JSONResponse(status_code=409, content={"error": str(exc)})
+
+    @app.get("/v2/auditoria")
+    def auditoria_v2(authorization: Optional[str] = Header(default=None)):
+        try:
+            servicio._usuario(authorization, admin=True)
+            return {"acciones": list(servicio.registro_administrativo)}
+        except PermissionError as exc:
+            return JSONResponse(status_code=403, content={"error": str(exc)})
 
     return app
