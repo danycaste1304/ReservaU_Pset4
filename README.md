@@ -52,6 +52,10 @@ python simulacion.py
 ```
 
 La documentación interactiva queda en `http://127.0.0.1:8000/docs`.
+`GET /health` devuelve `estado`, `entorno` (valor de `ENTORNO`, por defecto `local`)
+y `sha` (valor de `BUILD_SHA`, por defecto `desconocido`). El Dockerfile de
+PR-2.4 debe pasar el SHA del commit al contenedor como `BUILD_SHA` para que
+el endpoint identifique la versión desplegada.
 `POST /v2/usuarios` registra estudiantes y `POST /v2/sesiones` entrega un token
 tras verificar correo y contraseña. Las rutas de reservas y pagos reciben ese
 valor en la cabecera `Authorization`. Para crear un administrador local, configura

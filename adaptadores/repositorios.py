@@ -131,10 +131,20 @@ class RepositorioSQLite:
                     for row in c.execute("SELECT inicio, fin FROM bloqueos WHERE recurso=?", (recurso,))]
         return CalendarioRecurso(recurso, reservas, bloqueos)
 
+    @staticmethod
+    def _validar_ids(c, reservas):
+        ids = [reserva.id for reserva in reservas]
+        if len(ids) != len(set(ids)) or any(
+            c.execute("SELECT 1 FROM reservas WHERE id=?", (identificador,)).fetchone()
+            for identificador in ids
+        ):
+            raise ValueError("Identificador de reserva repetido")
+
     def confirmar(self, reservas):
         c = self._conexion()
         try:
             c.execute("BEGIN IMMEDIATE")
+            self._validar_ids(c, reservas)
             calendarios = {}
             for semana, reserva in enumerate(reservas, 1):
                 for recurso in reserva.ocupados:
@@ -164,6 +174,7 @@ class RepositorioSQLite:
         c = self._conexion()
         try:
             c.execute("BEGIN IMMEDIATE")
+            self._validar_ids(c, reservas)
             calendarios = {}
             for reserva in reservas:
                 for recurso in reserva.ocupados:
