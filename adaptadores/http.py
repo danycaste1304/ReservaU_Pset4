@@ -1,6 +1,7 @@
 import hashlib
 from decimal import InvalidOperation
 import json
+import os
 from typing import Optional
 
 from fastapi import Body, FastAPI, Header, Request
@@ -22,6 +23,12 @@ def crear_app(servicio, idempotencia=None):
         idempotencia = AlmacenIdempotencia()
 
     app = FastAPI(title="ReservaU")
+    entorno = os.getenv("ENTORNO") or "local"
+    sha = os.getenv("BUILD_SHA") or "desconocido"
+
+    @app.get("/health")
+    def health():
+        return {"estado": "ok", "entorno": entorno, "sha": sha}
 
     @app.exception_handler(RequestValidationError)
     async def solicitud_invalida(request: Request, error: RequestValidationError):
