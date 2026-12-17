@@ -56,14 +56,11 @@ def _decodificar_json(crudo: bytes) -> Any:
         return None
 
 
-def _mensaje_error(estado: int, datos: Any) -> str:
-    if isinstance(datos, dict):
-        detalle = datos.get("error") or datos.get("detail")
-        if isinstance(detalle, str) and detalle.strip():
-            return detalle.strip()
+def _mensaje_error(estado: int, datos: Any = None) -> str:
+    """Devuelve un mensaje controlado sin exponer texto técnico ni trazas de la API."""
     return _MENSAJES_POR_ESTADO.get(
         estado,
-        f"La API respondió con un error inesperado (HTTP {estado}).",
+        f"La API no pudo completar la solicitud (HTTP {estado}).",
     )
 
 
@@ -160,7 +157,7 @@ class ClienteReservaU:
         return RespuestaAPI(
             ok=False,
             estado=estado,
-            datos=datos,
+            datos=None,
             error=_mensaje_error(estado, datos),
         )
 
