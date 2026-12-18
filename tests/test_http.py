@@ -10,7 +10,9 @@ from adaptadores.http import crear_app
 
 
 @pytest.fixture
-def api():
+def api(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("ENTORNO", raising=False)
     servicio = construir_servicio()
     servicio.reloj.fijar(datetime(2026, 12, 6, 8))
     cliente = TestClient(crear_app(servicio))
@@ -148,3 +150,163 @@ def test_registro_no_permite_admin_y_sesion_requiere_clave(api):
     assert cliente.get(
         "/v2/reservas", headers={"Authorization": "sesion:ana@usfq.edu.ec"},
     ).status_code == 403
+
+
+def _capitan(servicio, email="cap@example.com"):
+    from dominio.modelo import Usuario
+    servicio.usuarios.agregar(Usuario(email, "clave123"))
+    servicio.usuarios.agregar(Usuario("admin-rec@example.com", "clave123", "admin"))
+    app = TestClient(crear_app(servicio))
+    admin = app.post(
+        "/v2/sesiones", json={"email": "admin-rec@example.com", "clave": "clave123"}
+    ).json()["token"]
+    assert app.post(
+        "/v2/prioridades",
+        json={"email": email, "equipo": "Cóndores"},
+        headers={"Authorization": admin},
+    ).status_code == 200
+    token = app.post(
+        "/v2/sesiones", json={"email": email, "clave": "clave123"}
+    ).json()["token"]
+    return {"Authorization": token}
+
+
+def test_recurrente_recupera_respuesta_no_guardada(api):
+    from adaptadores.infraestructura import AlmacenIdempotencia
+    _, servicio, _ = api
+    almacen = AlmacenIdempotencia()
+    cliente = TestClient(crear_app(servicio, almacen))
+    cabeceras = {**_capitan(servicio), "Idempotency-Key": "serie-perdida"}
+    cuerpo = {
+        "recurso": "Norte-principal",
+        "inicio": "2026-12-20T18:00:00",
+        "fin": "2026-12-20T19:00:00",
+        "semanas": 2,
+        "equipos": ["Norte-balon"],
+    }
+    creada = cliente.post("/v2/reservas-recurrentes", json=cuerpo, headers=cabeceras)
+    assert creada.status_code == 201 and len(creada.json()["reservas"]) == 2
+    repetida = cliente.post("/v2/reservas-recurrentes", json=cuerpo, headers=cabeceras)
+    assert repetida.status_code == 201 and repetida.json() == creada.json()
+
+    # Simula que la serie quedó persistida pero la respuesta no se guardó.
+    llave = ("/v2/reservas-recurrentes:" + cabeceras["Authorization"], "serie-perdida")
+    guardado, _ = almacen._datos[llave]
+    almacen._datos[llave] = (guardado, None)
+
+    recuperada = cliente.post("/v2/reservas-recurrentes", json=cuerpo, headers=cabeceras)
+    assert recuperada.status_code == 201
+    assert recuperada.json() == creada.json()
+    assert len(servicio.repo.listar_estudiante("cap@example.com")) == 2
+
+    assert cliente.post(
+        "/v2/reservas-recurrentes", json={**cuerpo, "semanas": 3}, headers=cabeceras
+    ).status_code == 422
+
+    # Una serie nueva con otra clave sobre las mismas franjas sigue rechazándose.
+    otra = cliente.post(
+        "/v2/reservas-recurrentes", json=cuerpo,
+        headers={**cabeceras, "Idempotency-Key": "serie-nueva"},
+    )
+    assert otra.status_code == 409
+    assert len(servicio.repo.listar_estudiante("cap@example.com")) == 2
+
+
+def _series_en_avisos(servicio, email):
+    return [
+        aviso["datos"]["texto"].split()[1]
+        for aviso in servicio.avisos.pendientes
+        if aviso["datos"].get("destinatario") == email
+        and aviso["datos"].get("texto", "").startswith("Serie ")
+        and "confirmada" in aviso["datos"]["texto"]
+    ]
+
+
+def test_recurrente_misma_serie_en_bd_respuesta_y_aviso(api):
+    from adaptadores.infraestructura import AlmacenIdempotencia
+    _, servicio, _ = api
+    almacen = AlmacenIdempotencia()
+    cliente = TestClient(crear_app(servicio, almacen))
+    cabeceras = _capitan(servicio)
+    admin = cliente.post(
+        "/v2/sesiones", json={"email": "admin-rec@example.com", "clave": "clave123"}
+    ).json()["token"]
+    cuerpo = {
+        "recurso": "Norte-principal",
+        "inicio": "2026-12-20T18:00:00",
+        "fin": "2026-12-20T19:00:00",
+        "semanas": 2,
+    }
+    con_clave = {**cabeceras, "Idempotency-Key": "serie-aviso"}
+    creada = cliente.post("/v2/reservas-recurrentes", json=cuerpo, headers=con_clave)
+    assert creada.status_code == 201
+
+    en_bd = {r.serie for r in servicio.repo.listar_estudiante("cap@example.com")}
+    assert len(en_bd) == 1
+    serie_bd = en_bd.pop()
+    admin_reservas = cliente.get(
+        "/v2/admin/reservas", headers={"Authorization": admin}
+    ).json()["reservas"]
+    series_http = {r["serie"] for r in admin_reservas if r["estudiante"] == "cap@example.com"}
+    assert series_http == {serie_bd}
+    assert _series_en_avisos(servicio, "cap@example.com") == [serie_bd]
+
+    # El reintento idempotente no cambia la serie ni publica otro aviso.
+    repetida = cliente.post("/v2/reservas-recurrentes", json=cuerpo, headers=con_clave)
+    assert repetida.status_code == 201 and repetida.json() == creada.json()
+    llave = ("/v2/reservas-recurrentes:" + cabeceras["Authorization"], "serie-aviso")
+    guardado, _ = almacen._datos[llave]
+    almacen._datos[llave] = (guardado, None)
+    recuperada = cliente.post("/v2/reservas-recurrentes", json=cuerpo, headers=con_clave)
+    assert recuperada.status_code == 201 and recuperada.json() == creada.json()
+    assert {r.serie for r in servicio.repo.listar_estudiante("cap@example.com")} == {serie_bd}
+    assert _series_en_avisos(servicio, "cap@example.com") == [serie_bd]
+
+    # Sin Idempotency-Key la serie sigue siendo la aleatoria del caso de uso,
+    # igual en BD y en el aviso.
+    otra = {**cuerpo, "inicio": "2026-12-22T18:00:00", "fin": "2026-12-22T19:00:00"}
+    assert cliente.post(
+        "/v2/reservas-recurrentes", json=otra, headers=cabeceras
+    ).status_code == 201
+    series = {r.serie for r in servicio.repo.listar_estudiante("cap@example.com")}
+    assert len(series) == 2
+    assert sorted(_series_en_avisos(servicio, "cap@example.com")) == sorted(series)
+
+
+def test_selector_sin_login_respeta_usuario_y_rol(api):
+    from dominio.modelo import Usuario
+
+    cliente, servicio, _ = api
+    servicio.usuarios.agregar(Usuario("admin-demo@example.com", "clave123", "admin"))
+    publicos = cliente.get("/v2/usuarios")
+    assert publicos.status_code == 200
+    assert all(set(u) == {"email", "rol", "equipo"} for u in publicos.json()["usuarios"])
+
+    estudiante = cliente.post(
+        "/v2/sesiones/seleccion", json={"email": "ana@usfq.edu.ec"}
+    )
+    assert estudiante.status_code == 200
+    token_estudiante = estudiante.json()["token"]
+    assert cliente.get("/v2/reservas", headers={"Authorization": token_estudiante}).status_code == 200
+    creada = cliente.post(
+        "/v2/reservas",
+        json={"recurso": "Norte-sala2", "fecha": "2026-12-18",
+              "inicio": "18:00", "duracion_min": 60},
+        headers={"Authorization": token_estudiante, "Idempotency-Key": "selector-reserva"},
+    )
+    assert creada.status_code == 201
+    assert cliente.get(
+        "/v2/admin/reservas", headers={"Authorization": token_estudiante}
+    ).status_code == 403
+
+    admin = cliente.post(
+        "/v2/sesiones/seleccion", json={"email": "admin-demo@example.com"}
+    )
+    assert admin.status_code == 200
+    assert cliente.get(
+        "/v2/admin/reservas", headers={"Authorization": admin.json()["token"]}
+    ).status_code == 200
+    assert cliente.post(
+        "/v2/sesiones/seleccion", json={"email": "nadie@example.com"}
+    ).status_code == 409
+    assert cliente.post("/v2/sesiones/seleccion", json={}).status_code == 409

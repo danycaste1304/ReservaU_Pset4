@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta
-from decimal import Decimal
-from copy import deepcopy
 import hashlib
 import hmac
 import secrets
+from copy import deepcopy
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from decimal import Decimal
 from threading import RLock
 from uuid import uuid4
 
@@ -191,6 +191,8 @@ class Recurso(Espacio):
         self.horarios_permitidos = []
 
     def ids_ocupacion(self, parte=None):
+        if parte is not None:
+            raise ValueError("Solo la cancha principal tiene mitades")
         return (self.id,)
 
     def buscar_disponibles(self, franja, disponibilidad):
