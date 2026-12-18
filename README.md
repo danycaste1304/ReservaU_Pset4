@@ -26,7 +26,7 @@ El código se trasladó a la raíz del repositorio. El único cambio está en `a
 | `Dockerfile` | Imagen de la API FastAPI (recibe `ARG BUILD_SHA`) |
 | `docker-compose.yml` | Levanta PostgreSQL, API y aplicación web |
 | `simulacion.py` | Escenarios del PSet 3 |
-| `docs/` | [Requerimientos del PSet 4](docs/requerimientos-pset4.md) |
+| `docs/` | [Requerimientos del PSet 4](docs/requerimientos-pset4.md) y [diagramas de despliegue y flujo](docs/despliegue-pset4.md) |
 | `pset-03/` | Documentación original del PSet 3 |
 
 ## Ejecutar la simulación del PSet 3
@@ -171,3 +171,17 @@ Cada ambiente de GitHub (`dev` y `prod`) necesita:
 | `URL_WEB` | Variable | URL pública de la web, sin barra final |
 
 En `prod` además se activa *Required reviewers* con *Prevent self-review*.
+
+Los diagramas de despliegue y de flujo están en [`docs/despliegue-pset4.md`](docs/despliegue-pset4.md).
+
+## Rollback
+
+[`.github/workflows/rollback.yml`](.github/workflows/rollback.yml) vuelve un ambiente a una versión anterior sin reconstruir las imágenes:
+
+1. En GitHub, entra a **Actions → Rollback → Run workflow**.
+2. Escribe el SHA completo del commit al que quieres volver y elige el ambiente (`prod` o `dev`).
+3. En `prod`, otra persona aprueba el despliegue.
+
+El workflow revisa que existan las imágenes de ese SHA en ghcr.io, mueve la etiqueta del ambiente a ese SHA y le pide a Render que las use. Después `humo` revisa que `/health` devuelva el SHA pedido. Al final, el resumen del run muestra cuánto tardó todo; si pasa de 10 minutos, el run falla (RNF-35).
+
+Para saber qué SHA usar, mira `/health` en el ambiente o el historial de `main`. Solo se puede volver a commits que pasaron por `publicar`.

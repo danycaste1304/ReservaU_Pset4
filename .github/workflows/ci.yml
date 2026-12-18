@@ -200,37 +200,11 @@ jobs:
     needs: desplegar
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    env:
-      URL_API: ${{ needs.desplegar.outputs.url_api }}
-      URL_WEB: ${{ needs.desplegar.outputs.url_web }}
-      ENTORNO: ${{ needs.desplegar.outputs.entorno }}
     steps:
-      - name: Esperar a que la API muestre este commit
-        run: |
-          if [ -z "$URL_API" ] || [ -z "$URL_WEB" ]; then
-            echo "::error::Faltan las variables URL_API o URL_WEB en el ambiente."
-            exit 1
-          fi
-          URL_API="${URL_API%/}"
-          until respuesta=$(curl -fsS "$URL_API/health") &&
-                [ "$(echo "$respuesta" | jq -r .sha)" = "$GITHUB_SHA" ]; do
-            echo "Todavía no está la versión nueva. Respuesta: ${respuesta:-sin respuesta}"
-            sleep 10
-          done
-          echo "Respuesta: $respuesta"
-          estado=$(echo "$respuesta" | jq -r .estado)
-          if [ "$estado" != "ok" ]; then
-            echo "::error::/health dice estado '$estado' y se esperaba 'ok'."
-            exit 1
-          fi
-          entorno=$(echo "$respuesta" | jq -r .entorno)
-          if [ "$entorno" != "$ENTORNO" ]; then
-            echo "::error::/health dice entorno '$entorno' y se esperaba '$ENTORNO'."
-            exit 1
-          fi
-      - name: Revisar que la web responda
-        run: |
-          until curl -fsS "${URL_WEB%/}/_stcore/health"; do
-            echo "La web todavía no responde."
-            sleep 10
-          done
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/humo
+        with:
+          url-api: ${{ needs.desplegar.outputs.url_api }}
+          url-web: ${{ needs.desplegar.outputs.url_web }}
+          sha: ${{ github.sha }}
+          entorno: ${{ needs.desplegar.outputs.entorno }}

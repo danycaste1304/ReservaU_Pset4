@@ -1,0 +1,146 @@
+name: Rollback
+
+# Vuelve un ambiente a una versión anterior usando las imágenes que ya están en ghcr.io.
+# No reconstruye nada: solo cambia la imagen que usa Render.
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: SHA completo del commit al que se quiere volver
+        required: true
+        type: string
+      ambiente:
+        description: Ambiente donde se hace el rollback
+        required: true
+        default: prod
+        type: choice
+        options:
+          - prod
+          - dev
+
+permissions:
+  contents: read
+
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Revisar el SHA
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::'$SHA' no es un SHA completo de 40 caracteres."
+            exit 1
+          fi
+      - name: Iniciar sesión en ghcr.io
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Revisar que existan las imágenes de ese SHA
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          duenio="${GITHUB_REPOSITORY_OWNER,,}"
+          for servicio in api web; do
+            imagen="ghcr.io/$duenio/reservau-$servicio:$SHA"
+            if ! docker buildx imagetools inspect "$imagen" > /dev/null; then
+              echo "::error::No existe $imagen. Solo se puede volver a commits que pasaron por publicar."
+              exit 1
+            fi
+            echo "Existe $imagen"
+          done
+
+  desplegar:
+    needs: validar
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.ambiente }}
+      url: ${{ vars.URL_WEB }}
+    # Mismo turno que el job desplegar de ci.yml, para que un rollback y un despliegue no se crucen.
+    concurrency:
+      group: desplegar-${{ inputs.ambiente == 'prod' && 'main' || 'dev' }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      url_api: ${{ vars.URL_API }}
+      url_web: ${{ vars.URL_WEB }}
+    steps:
+      - name: Iniciar sesión en ghcr.io
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Mover la etiqueta del ambiente a ese SHA
+        env:
+          SHA: ${{ inputs.sha }}
+          AMBIENTE: ${{ inputs.ambiente }}
+        run: |
+          duenio="${GITHUB_REPOSITORY_OWNER,,}"
+          for servicio in api web; do
+            imagen="ghcr.io/$duenio/reservau-$servicio"
+            docker buildx imagetools create -t "$imagen:$AMBIENTE" "$imagen:$SHA"
+          done
+      - name: Pedir a Render que use las imágenes de ese SHA
+        env:
+          SHA: ${{ inputs.sha }}
+          HOOK_API: ${{ secrets.RENDER_DEPLOY_HOOK_API }}
+          HOOK_WEB: ${{ secrets.RENDER_DEPLOY_HOOK_WEB }}
+        run: |
+          if [ -z "$HOOK_API" ] || [ -z "$HOOK_WEB" ]; then
+            echo "::error::Faltan los secretos RENDER_DEPLOY_HOOK_API o RENDER_DEPLOY_HOOK_WEB en el ambiente."
+            exit 1
+          fi
+          duenio="${GITHUB_REPOSITORY_OWNER,,}"
+          for servicio in api web; do
+            if [ "$servicio" = api ]; then hook="$HOOK_API"; else hook="$HOOK_WEB"; fi
+            imagen="ghcr.io/$duenio/reservau-$servicio:$SHA"
+            echo "Desplegando $imagen"
+            curl -fsS -X POST -G --data-urlencode "imgURL=$imagen" "$hook" > /dev/null
+          done
+
+  humo:
+    needs: desplegar
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/humo
+        with:
+          url-api: ${{ needs.desplegar.outputs.url_api }}
+          url-web: ${{ needs.desplegar.outputs.url_web }}
+          sha: ${{ inputs.sha }}
+          entorno: ${{ inputs.ambiente }}
+      - name: Medir cuánto tardó el rollback
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.sha }}
+          AMBIENTE: ${{ inputs.ambiente }}
+        run: |
+          inicio=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          segundos=$(( $(date -u +%s) - $(date -u -d "$inicio" +%s) ))
+          minutos=$(( segundos / 60 ))
+          resto=$(( segundos % 60 ))
+          {
+            echo "## Rollback de $AMBIENTE"
+            echo ""
+            echo "- SHA: \`$SHA\`"
+            echo "- Inicio: $inicio"
+            echo "- Duración hasta el final de humo: ${minutos} min ${resto} s"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "El rollback tardó ${minutos} min ${resto} s."
+          if [ "$segundos" -ge 600 ]; then
+            echo "::error::El rollback tardó 10 minutos o más. RNF-35 pide menos de 10."
+            exit 1
+          fi
