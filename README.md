@@ -65,3 +65,21 @@ contraseña administrativa predeterminada en el servidor.
 ## Variables de entorno
 
 [`.env.example`](.env.example) contiene las variables del sistema, sin sus valores. Cópialo como `.env` para trabajar en tu computadora. Git ignora `.env`.
+
+## Checks de GitHub Actions
+
+Cada PR hacia `dev` o `main` corre [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
+
+| Job | Qué revisa |
+|---|---|
+| `origen` | Solo en PRs hacia `main`: que vengan de `dev`. |
+| `calidad` | `ruff` y las pruebas con una base PostgreSQL temporal. Falla si la cobertura de `dominio/` y `casos_de_uso/` baja del 80 %. |
+| `punta_a_punta` | Levanta el sistema con Docker Compose y corre las pruebas marcadas con `@pytest.mark.e2e`. |
+
+Para correr lo mismo que `calidad` en tu computadora:
+
+```bash
+python -m pip install -r requirements-dev.txt
+ruff check .
+pytest -m "not e2e" --cov --cov-report=term-missing
+```

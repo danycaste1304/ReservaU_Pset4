@@ -1,6 +1,6 @@
 from collections import deque
 import secrets
-from datetime import datetime, timedelta
+from datetime import timedelta
 from threading import RLock
 
 from dominio.modelo import Garantia
