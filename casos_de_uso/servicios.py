@@ -2,9 +2,16 @@ from datetime import datetime, timedelta
 from uuid import uuid4
 
 from dominio.modelo import (
-    Bloqueo, CalendarioRecurso, CanchaPrincipal, ConfiguracionReglas, FabricaReservas,
-    Franja, GARANTIA_CANCHA, ListaEspera, Recurso, ReservaRecurrenteBuilder,
-    Usuario, politica_cancelacion,
+    GARANTIA_CANCHA,
+    Bloqueo,
+    CalendarioRecurso,
+    ConfiguracionReglas,
+    FabricaReservas,
+    Franja,
+    Recurso,
+    ReservaRecurrenteBuilder,
+    Usuario,
+    politica_cancelacion,
 )
 
 
@@ -88,8 +95,6 @@ class ServicioReservaU:
         elif recurso.tipo == "sala":
             if franja.inicio.minute not in (0, 30) or minutos not in (30, 60, 90):
                 raise ValueError("La sala requiere inicio en punto/media hora y 30, 60 o 90 minutos")
-        if parte and not isinstance(recurso, CanchaPrincipal):
-            raise ValueError("Solo la cancha principal tiene mitades")
         if recurso.horarios_permitidos and not any(
             h.inicio.time() <= franja.inicio.time() and franja.fin.time() <= h.fin.time()
             for h in recurso.horarios_permitidos):
@@ -142,7 +147,7 @@ class ServicioReservaU:
     def _emitir_ocupacion(self, reserva, aceptada=None):
         candidatos = {reserva.recurso, *reserva.ocupados}
         for recurso in list(self.recursos.values()):
-            if isinstance(recurso, CanchaPrincipal) and set(recurso.ids_ocupacion()) & candidatos:
+            if set(recurso.ids_ocupacion()) & candidatos:
                 candidatos.add(recurso.id)
         for recurso in candidatos:
             self._avisar("ocupada", recurso, reserva.franja, aceptada)
@@ -151,7 +156,7 @@ class ServicioReservaU:
         # Los eventos salen solo después del commit del repositorio.
         candidatos = {reserva.recurso, *reserva.ocupados}
         for recurso in list(self.recursos.values()):
-            if isinstance(recurso, CanchaPrincipal) and set(recurso.ids_ocupacion()) & candidatos:
+            if set(recurso.ids_ocupacion()) & candidatos:
                 candidatos.add(recurso.id)
         for recurso in candidatos:
             self._avisar("liberada", recurso, reserva.franja)
