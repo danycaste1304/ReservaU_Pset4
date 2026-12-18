@@ -68,29 +68,16 @@ jobs:
       BUILD_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
-      - name: Buscar docker-compose.yml
-        id: compose
-        run: |
-          if [ -f docker-compose.yml ]; then
-            echo "existe=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::Todavía no hay docker-compose.yml, así que no se corren las pruebas e2e. Este paso se quita cuando entre el PR-2.4."
-            echo "existe=false" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/setup-python@v5
-        if: steps.compose.outputs.existe == 'true'
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements*.txt
       - name: Instalar dependencias
-        if: steps.compose.outputs.existe == 'true'
         run: pip install -r requirements-dev.txt
       - name: Levantar el sistema
-        if: steps.compose.outputs.existe == 'true'
         run: docker compose up --build --detach --wait
       - name: Pruebas e2e
-        if: steps.compose.outputs.existe == 'true'
         run: |
           set +e
           pytest -m e2e
@@ -101,8 +88,72 @@ jobs:
           fi
           exit "$codigo"
       - name: Ver logs si algo falló
-        if: failure() && steps.compose.outputs.existe == 'true'
+        if: failure()
         run: docker compose logs
       - name: Apagar el sistema
-        if: always() && steps.compose.outputs.existe == 'true'
+        if: always()
         run: docker compose down --volumes
+
+  # Sube las imágenes a ghcr.io solo cuando algo entra a dev o main, nunca en un PR.
+  publicar:
+    if: github.event_name == 'push'
+    needs: [calidad, punta_a_punta]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Definir nombres y etiquetas
+        run: |
+          if [ "$GITHUB_REF_NAME" = "main" ]; then ambiente=prod; else ambiente=dev; fi
+          duenio="${GITHUB_REPOSITORY_OWNER,,}"
+          {
+            echo "AMBIENTE=$ambiente"
+            echo "IMAGEN_API=ghcr.io/$duenio/reservau-api"
+            echo "IMAGEN_WEB=ghcr.io/$duenio/reservau-web"
+          } >> "$GITHUB_ENV"
+      - name: Construir imagen de la API
+        run: |
+          docker build --build-arg BUILD_SHA="$GITHUB_SHA" \
+            -t "$IMAGEN_API:$GITHUB_SHA" -t "$IMAGEN_API:$AMBIENTE" .
+      - name: Construir imagen de la web
+        run: |
+          docker build -f web/Dockerfile \
+            -t "$IMAGEN_WEB:$GITHUB_SHA" -t "$IMAGEN_WEB:$AMBIENTE" .
+      - name: Probar /health de la API con docker run
+        run: |
+          docker run -d --name api -p 8000:8000 -e PORT=8000 "$IMAGEN_API:$GITHUB_SHA"
+          for intento in $(seq 1 30); do
+            respuesta=$(curl -fsS http://localhost:8000/health) && break
+            sleep 2
+          done
+          echo "Respuesta: $respuesta"
+          sha=$(echo "$respuesta" | python3 -c "import json, sys; print(json.load(sys.stdin)['sha'])")
+          if [ "$sha" != "$GITHUB_SHA" ]; then
+            echo "::error::/health devolvió el SHA '$sha' y se esperaba '$GITHUB_SHA'."
+            docker logs api
+            exit 1
+          fi
+      - name: Probar que la web arranca con docker run
+        run: |
+          docker run -d --name web -p 8501:8501 -e PORT=8501 -e API_URL=http://localhost:8000 "$IMAGEN_WEB:$GITHUB_SHA"
+          for intento in $(seq 1 30); do
+            curl -fsS http://localhost:8501/_stcore/health && exit 0
+            sleep 2
+          done
+          echo "::error::La web no respondió en /_stcore/health."
+          docker logs web
+          exit 1
+      - name: Iniciar sesión en ghcr.io
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Subir imágenes
+        run: |
+          for imagen in "$IMAGEN_API" "$IMAGEN_WEB"; do
+            docker push "$imagen:$GITHUB_SHA"
+            docker push "$imagen:$AMBIENTE"
+          done

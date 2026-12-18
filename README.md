@@ -140,13 +140,14 @@ PYTHONPATH=. API_URL=http://127.0.0.1:8000 streamlit run web/app.py
 
 ## Checks de GitHub Actions
 
-Cada PR hacia `dev` o `main` corre [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
+Cada PR y cada push a `dev` o `main` corre [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
 
 | Job | Qué revisa |
 |---|---|
 | `origen` | Solo en PRs hacia `main`: que vengan de `dev`. |
 | `calidad` | `ruff` y las pruebas con una base PostgreSQL temporal. Falla si la cobertura de `dominio/` y `casos_de_uso/` baja del 80 %. |
 | `punta_a_punta` | Levanta el sistema con Docker Compose y corre las pruebas marcadas con `@pytest.mark.e2e`. |
+| `publicar` | Solo en push a `dev` o `main`, después de `calidad` y `punta_a_punta`: construye las imágenes, revisa que `/health` devuelva el SHA del commit y las sube a `ghcr.io/<dueño>/reservau-api` y `reservau-web` con dos etiquetas, el SHA y el ambiente (`dev` o `prod`). |
 
 Para correr lo mismo que `calidad` en tu computadora:
 
