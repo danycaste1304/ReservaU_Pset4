@@ -33,6 +33,35 @@ Requiere Python 3.12 y no usa dependencias externas:
 python simulacion.py
 ```
 
+## API HTTP local
+
+La API usa los adaptadores en memoria hasta integrar PostgreSQL en el PR-1.3.
+Requiere Python y las dependencias de `requirements.txt`:
+
+```bash
+python -m pip install -r requirements.txt
+python -m uvicorn adaptadores.servidor:app --reload
+```
+
+Para verificar los contratos HTTP y la simulación desde un clon limpio:
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m pytest -q tests/test_http.py
+python simulacion.py
+```
+
+La documentación interactiva queda en `http://127.0.0.1:8000/docs`.
+`GET /health` devuelve `estado`, `entorno` (valor de `ENTORNO`, por defecto `local`)
+y `sha` (valor de `BUILD_SHA`, por defecto `desconocido`). El Dockerfile de
+PR-2.4 debe pasar el SHA del commit al contenedor como `BUILD_SHA` para que
+el endpoint identifique la versión desplegada.
+`POST /v2/usuarios` registra estudiantes y `POST /v2/sesiones` entrega un token
+tras verificar correo y contraseña. Las rutas de reservas y pagos reciben ese
+valor en la cabecera `Authorization`. Para crear un administrador local, configura
+`ADMIN_EMAIL` y `ADMIN_CLAVE` en el entorno antes de iniciar Uvicorn; no hay una
+contraseña administrativa predeterminada en el servidor.
+
 ## Variables de entorno
 
 [`.env.example`](.env.example) contiene las variables del sistema, sin sus valores. Cópialo como `.env` para trabajar en tu computadora. Git ignora `.env`.
