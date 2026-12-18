@@ -1,7 +1,7 @@
 """Cliente HTTP de la aplicación web de ReservaU.
 
-Consume únicamente endpoints bajo /v2/ usando API_URL y no importa nada de
-dominio/, casos_de_uso/ ni adaptadores/.
+Consume endpoints bajo /v2/ y GET /health (para mostrar ambiente y versión)
+usando API_URL, sin importar nada de dominio/, casos_de_uso/ ni adaptadores/.
 """
 
 from __future__ import annotations
@@ -21,13 +21,27 @@ TransporteHTTP = Callable[
     tuple[int, Any],
 ]
 
+_TIMEOUT_POR_DEFECTO = 60.0
+
 _MENSAJES_POR_ESTADO = {
     403: "No tienes permisos para realizar esta acción.",
     404: "El recurso o la ruta solicitada no existe en la API.",
     409: "La solicitud fue rechazada por un conflicto o dato inválido.",
     422: "La clave de idempotencia ya se usó con datos diferentes o la solicitud no es válida.",
-    503: "El servicio no está disponible temporalmente. Intenta de nuevo en unos segundos.",
+    502: "La API todavía está iniciando o no está lista. Espera unos segundos e intenta de nuevo.",
+    503: "El servicio no está disponible temporalmente. Si estuvo inactivo, puede estar despertando; intenta de nuevo en unos segundos.",
+    504: "La API tardó demasiado en responder (posible arranque en frío). Espera unos segundos e intenta de nuevo.",
 }
+
+_MENSAJE_TIMEOUT = (
+    "No se pudo conectar a tiempo con la API de ReservaU. "
+    "Si está alojada en un plan gratuito (como Render), puede estar despertando tras inactividad; "
+    "espera unos segundos e intenta de nuevo."
+)
+_MENSAJE_SIN_CONEXION = (
+    "No se pudo conectar con la API de ReservaU. "
+    "Verifica que el servicio esté activo e intenta de nuevo en unos segundos."
+)
 
 
 @dataclass(frozen=True)
@@ -64,6 +78,13 @@ def _mensaje_error(estado: int, datos: Any = None) -> str:
     )
 
 
+def _es_timeout(exc: BaseException) -> bool:
+    return isinstance(exc, TimeoutError) or (
+        isinstance(exc, urllib.error.URLError)
+        and isinstance(exc.reason, TimeoutError)
+    )
+
+
 def _transporte_urllib(
     metodo: str,
     url: str,
@@ -91,12 +112,12 @@ def _transporte_urllib(
 
 
 class ClienteReservaU:
-    """Cliente HTTP desacoplado para operar ReservaU exclusivamente vía /v2/."""
+    """Cliente HTTP desacoplado para operar ReservaU vía /v2/ y consultar /health."""
 
     def __init__(
         self,
         base_url: str,
-        timeout: float = 30.0,
+        timeout: float = _TIMEOUT_POR_DEFECTO,
         transporte: TransporteHTTP | None = None,
     ) -> None:
         limpia = (base_url or "").strip().rstrip("/")
@@ -111,7 +132,7 @@ class ClienteReservaU:
     @classmethod
     def desde_entorno(
         cls,
-        timeout: float = 30.0,
+        timeout: float = _TIMEOUT_POR_DEFECTO,
         transporte: TransporteHTTP | None = None,
     ) -> ClienteReservaU:
         return cls(
@@ -120,7 +141,7 @@ class ClienteReservaU:
             transporte=transporte,
         )
 
-    def _solicitar(
+    def _ejecutar(
         self,
         metodo: str,
         ruta: str,
@@ -128,9 +149,6 @@ class ClienteReservaU:
         token: str | None = None,
         clave_idempotencia: str | None = None,
     ) -> RespuestaAPI:
-        if not ruta.startswith("/v2/"):
-            raise ValueError("La aplicación web solo puede consumir endpoints de /v2/.")
-
         cabeceras = {"Accept": "application/json"}
         if cuerpo is not None:
             cabeceras["Content-Type"] = "application/json"
@@ -144,12 +162,13 @@ class ClienteReservaU:
             estado, datos = self._transporte(
                 metodo, url, cabeceras, cuerpo, self.timeout
             )
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            mensaje = _MENSAJE_TIMEOUT if _es_timeout(exc) else _MENSAJE_SIN_CONEXION
             return RespuestaAPI(
                 ok=False,
                 estado=503,
                 datos=None,
-                error="No se pudo conectar con la API de ReservaU. Intenta de nuevo en unos segundos.",
+                error=mensaje,
             )
 
         if 200 <= estado < 300:
@@ -160,6 +179,28 @@ class ClienteReservaU:
             datos=None,
             error=_mensaje_error(estado, datos),
         )
+
+    def _solicitar(
+        self,
+        metodo: str,
+        ruta: str,
+        cuerpo: dict[str, Any] | None = None,
+        token: str | None = None,
+        clave_idempotencia: str | None = None,
+    ) -> RespuestaAPI:
+        if not ruta.startswith("/v2/"):
+            raise ValueError("La aplicación web solo puede consumir endpoints de /v2/.")
+        return self._ejecutar(
+            metodo,
+            ruta,
+            cuerpo=cuerpo,
+            token=token,
+            clave_idempotencia=clave_idempotencia,
+        )
+
+    def consultar_salud(self) -> RespuestaAPI:
+        """Consulta GET /health para mostrar ambiente y versión desplegada."""
+        return self._ejecutar("GET", "/health")
 
     def registrar_usuario(
         self,
