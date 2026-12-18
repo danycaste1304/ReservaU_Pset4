@@ -114,3 +114,56 @@ python -m pip install -r requirements-dev.txt
 ruff check .
 pytest -m "not e2e" --cov --cov-report=term-missing
 ```
+
+## Pruebas automatizadas
+
+### TDD y observadores del calendario
+
+El [primer ejercicio de TDD](https://github.com/danycaste1304/ReservaU_Pset4/pull/20) delegó la selección de mitades al recurso. En el [segundo ejercicio](https://github.com/danycaste1304/ReservaU_Pset4/issues/27), el calendario que confirmaba la reserva no recibía el evento de ocupación. El servicio creaba otro calendario solo para notificar.
+
+Para reproducir el cambio, ejecuta `python -m pytest tests/test_observadores_calendario.py -v` en cada revisión.
+
+- [Rojo, 0a03ece](https://github.com/danycaste1304/ReservaU_Pset4/commit/0a03ece16829a8d640faee2d37a49037f304d0cb). Pasaron cuatro pruebas y falló una. El observador del calendario que confirmó la reserva recibió una lista vacía de eventos.
+- [Verde, 7256418](https://github.com/danycaste1304/ReservaU_Pset4/commit/72564189877d5f49491a7c7daf5240ed24fcf6c2). Pasaron las mismas cinco pruebas. Cada escritura conserva sus calendarios durante la operación y el servicio notifica después de que el repositorio confirma el cambio.
+
+### Escenarios del PSet 3
+
+Las rutas son relativas a `tests/`. Las pruebas unitarias de la tabla están en `unitarias/casos_de_uso/`. La columna de prueba identifica una verificación representativa de cada escenario.
+
+| N.º | Comportamiento | Nivel y motivo | Archivo y prueba |
+|---|---|---|---|
+| 1 | Búsqueda por jerarquía | Unitaria, recorre el árbol de espacios | `test_reservas.py::test_busqueda_jerarquica_actualiza_disponibilidad` |
+| 2 | Mitad de cancha y cancha completa | Integración, verifica conflictos por HTTP | `integracion/test_api_reservas.py::test_conflicto_cancha_completa_deja_libre_otra_mitad` |
+| 3 | Dos reservas por día | Integración, ambas versiones comparten el límite | `integracion/test_api_reservas.py::test_limite_diario_compartido_entre_versiones` |
+| 4 | Vencimiento y reasignación de oferta | Unitaria, adelanta el reloj simulado 15 minutos | `test_ofertas.py::test_vence_y_acepta_la_segunda` |
+| 5 | Caché de disponibilidad | Integración, cuenta lecturas y verifica invalidaciones | `integracion/test_eventos_calendario.py::test_cache_se_invalida_al_ocupar_y_liberar` |
+| 6 | Caída del proveedor SMS | Integración, comprueba reintentos y cola muerta | `integracion/test_eventos_calendario.py::test_caida_sms_reintenta_y_aisla_avisos_agotados` |
+| 7 | Respuesta de pago perdida | Integración, reenvía la solicitud por HTTP | `test_http.py::test_pago_recupera_respuesta_perdida_sin_cobrar_dos_veces` |
+| 8 | Reembolso y retención de garantía | Integración, combina reloj simulado, cancelación y pagos | `integracion/test_eventos_calendario.py::test_cancelacion_resuelve_garantia_una_vez` |
+| 9 | Compatibilidad entre versiones | Integración, verifica formatos v1 y v2 | `test_http.py::test_v1_y_v2_comparten_reservas_con_formatos_distintos` |
+| 10 | Caída después del cobro | Integración, dos instancias comparten PostgreSQL | `integracion/test_caida_dos_instancias.py::test_caida_durante_cobro_recupera_reserva_sin_duplicar` |
+| 11 | Equivalencia de repositorios | Integración, ejecuta el mismo contrato en tres adaptadores | `integracion/test_contrato_repositorio.py::test_limite_diario_por_estudiante_y_recurso` |
+| 12 | Bloqueo de una serie y reporte | Unitaria, verifica la semana afectada y los minutos activos | `test_administracion.py::test_bloqueo_anula_solo_la_semana_afectada` |
+| 13 | Prioridad del capitán | Unitaria, compara solicitudes antes y después de las 18:00 | `test_prioridad.py::test_prioridad_hasta_las_18` |
+| 14 | Reserva directa durante una oferta | Unitaria, comprueba el cierre y el turno siguiente | `test_ofertas.py::test_reserva_directa_cierra_oferta_y_conserva_fila` |
+| 15 | Suspensión por tres ausencias | Unitaria, adelanta siete días el reloj simulado | `test_reservas.py::test_tres_cancelaciones_tardias_suspenden_por_siete_dias` |
+| 16 | Sala y proyector asociado | Unitaria, verifica ocupaciones y restricciones de préstamo | `test_reservas.py::test_proyector_asociado_tiene_calendario_propio` |
+| 17 | Conflicto en la segunda semana | Integración, verifica que la API no guarde una serie parcial | `integracion/test_api_reservas.py::test_serie_rechazada_no_deja_reservas_parciales` |
+
+### Mediciones por nivel
+
+El 18 de diciembre de 2026 se ejecutaron en una copia aislada las pruebas de los PR [#23](https://github.com/danycaste1304/ReservaU_Pset4/pull/23), [#24](https://github.com/danycaste1304/ReservaU_Pset4/pull/24) y [#26](https://github.com/danycaste1304/ReservaU_Pset4/pull/26) junto con la corrección de observadores. Se usaron Windows, Python 3.14.4 y PostgreSQL 16. Los tres PR seguían abiertos al medir.
+
+| Nivel | Pruebas aprobadas | Tiempo |
+|---|---:|---:|
+| Unitarias | 92 | 4,77 s |
+| Integración | 107 | 24,41 s |
+| Punta a punta | Pendiente de Docker Compose y PR-3.4 | Sin medir |
+
+### 1. Integración continua
+
+Al 18 de diciembre de 2026, la mediana entre apertura y fusión fue de **6 h 40 min 51 s** (6,68 h). Se ordenaron las diferencias entre `merged_at` y `created_at` de los nueve PR fusionados en `dev` (#2, #4, #8, #10, #12, #15, #17, #18 y #20). El quinto valor correspondió al [PR #4](https://github.com/danycaste1304/ReservaU_Pset4/pull/4).
+
+El [PR #2](https://github.com/danycaste1304/ReservaU_Pset4/pull/2) tardó 48 h 51 min 43 s. Sus tres commits ya existían al abrirlo. Casi todo el tiempo transcurrió hasta la aprobación, que llegó 52 segundos antes de la fusión. La revisión incluyó comparar la base con el PSet 3 y ejecutar los 17 escenarios. El historial no indica por qué se demoró la revisión.
+
+Si un cambio supera un día, lo dividiríamos en PR pequeños que mantengan la compatibilidad. Por ejemplo, integraríamos primero el adaptador con sus pruebas, después la conexión con la API y por último la interfaz. Una bandera de funcionalidad desactivada por defecto permitiría probar el flujo en `dev` y mantenerlo inactivo en producción hasta validar el recorrido completo.
