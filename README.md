@@ -146,10 +146,10 @@ Cada PR y cada push a `dev` o `main` corre [`.github/workflows/ci.yml`](.github/
 |---|---|
 | `origen` | Solo en PRs hacia `main`: que vengan de `dev`. |
 | `calidad` | `ruff` y las pruebas con una base PostgreSQL temporal. Falla si la cobertura de `dominio/` y `casos_de_uso/` baja del 80 %. |
-| `punta_a_punta` | Levanta el sistema con Docker Compose y corre las pruebas marcadas con `@pytest.mark.e2e`. |
-| `publicar` | Solo en push a `dev` o `main`, después de `calidad` y `punta_a_punta`: construye las imágenes, revisa que `/health` devuelva el SHA del commit y las sube a `ghcr.io/<dueño>/reservau-api` y `reservau-web` con dos etiquetas, el SHA y el ambiente (`dev` o `prod`). |
+| `punta_a_punta` | Después de `calidad`: levanta el sistema con Docker Compose y corre las pruebas marcadas con `@pytest.mark.e2e`. |
+| `publicar` | Solo en push a `dev` o `main`, después de `punta_a_punta`: construye las imágenes, revisa que `/health` devuelva el SHA del commit y las sube a `ghcr.io/<dueño>/reservau-api` y `reservau-web` con dos etiquetas, el SHA y el ambiente (`dev` o `prod`). |
 | `desplegar` | Después de `publicar`: le pide a Render que use las imágenes de ese commit. En `dev` es automático; en `main` espera la aprobación del ambiente `prod`. Un despliegue a la vez por ambiente. |
-| `humo` | Después de `desplegar`, máximo 5 minutos: espera a que `/health` muestre el SHA del commit y el ambiente correcto, y revisa que la web responda. No crea datos. |
+| `humo` | Después de `desplegar`, máximo 5 minutos: espera a que `/health` muestre el SHA del commit y el ambiente correcto, y revisa que la web responda 200. No crea datos. |
 
 Para correr lo mismo que `calidad` en tu computadora:
 
@@ -176,12 +176,30 @@ Los diagramas de despliegue y de flujo están en [`docs/despliegue-pset4.md`](do
 
 ## Rollback
 
-[`.github/workflows/rollback.yml`](.github/workflows/rollback.yml) vuelve un ambiente a una versión anterior sin reconstruir las imágenes:
+[`.github/workflows/rollback.yml`](.github/workflows/rollback.yml) vuelve producción a una versión anterior sin reconstruir las imágenes:
 
-1. En GitHub, entra a **Actions → Rollback → Run workflow**.
-2. Escribe el SHA completo del commit al que quieres volver y elige el ambiente (`prod` o `dev`).
-3. En `prod`, otra persona aprueba el despliegue.
+1. En GitHub, entra a **Actions → Rollback → Run workflow** y elige la rama `main`. Desde otra rama falla, porque el ambiente `prod` solo acepta `main`.
+2. Escribe el SHA completo del commit al que quieres volver.
+3. Otra persona aprueba el despliegue en el ambiente `prod`.
 
-El workflow revisa que existan las imágenes de ese SHA en ghcr.io, mueve la etiqueta del ambiente a ese SHA y le pide a Render que las use. Después `humo` revisa que `/health` devuelva el SHA pedido. Al final, el resumen del run muestra cuánto tardó todo; si pasa de 10 minutos, el run falla (RNF-35).
+El workflow revisa que existan las imágenes de ese SHA en ghcr.io y le pide a Render que las use. Después `humo` revisa que `/health` devuelva el SHA pedido. Al final, el resumen del run muestra cuánto tardó todo; si pasa de 10 minutos, el run falla (RNF-35).
 
-Para saber qué SHA usar, mira `/health` en el ambiente o el historial de `main`. Solo se puede volver a commits que pasaron por `publicar`.
+Para saber qué SHA usar, mira el historial de `main`; `/health` dice cuál está corriendo ahora. Solo se puede volver a commits que pasaron por `publicar`. Para regresar a la última versión, se lanza otra vez con el último SHA de `main`.
+
+## Decisiones de diseño — preguntas 2 y 3
+
+### 2. Entrega continua o despliegue continuo
+
+En `dev` hacemos **despliegue continuo**: todo lo que se fusiona pasa por `calidad`, `punta_a_punta`, `publicar`, `desplegar` y `humo` sin que nadie apruebe nada más.
+
+En `prod` hacemos **entrega continua**: al fusionar en `main`, la imagen queda probada y publicada, pero `desplegar` espera a que otro integrante la apruebe en el ambiente `prod`.
+
+La aprobación del PR decide si el código está bien: si cumple el requerimiento, si tiene pruebas y si puede entrar a la rama. La aprobación de `prod` decide si es buen momento para que lo usen los estudiantes. Por ejemplo, un cambio correcto puede esperar si es fin de semana, si hay un incidente abierto o si `dev` está fallando. Además, con *Prevent self-review*, quien inicia el despliegue no puede aprobarlo.
+
+### 3. Versionado
+
+Desplegamos por SHA porque un SHA siempre apunta al mismo commit. Los tags `prod` y `latest` se mueven: hoy son una imagen y mañana otra, así que no sirven para saber qué está corriendo ni a qué versión volver. En nuestro pipeline, `publicar` mueve `prod` **antes** de la aprobación, o sea que ese tag puede apuntar a una imagen que todavía no está en producción. Por eso lo dejamos solo como referencia.
+
+Con el SHA, `humo` compara lo que devuelve `/health` con el commit que se quería desplegar, y `rollback.yml` puede pedir una versión exacta sin reconstruirla. Un ejemplo es el [merge del PR #26](https://github.com/danycaste1304/ReservaU_Pset4/actions/runs/50404721382), que publicó `reservau-api:d2ab93ca167ab5e17802eb69e8aa8c98d1eb19ee`.
+
+Un PR no publica imágenes porque su código todavía no está aprobado y puede cambiar o cerrarse sin fusionar. Si publicara, en ghcr.io habría imágenes sin revisar que alguien podría desplegar, y el PR podría mover el tag `dev`. También tendríamos que darle permiso de escritura en el registro a código sin revisar. En los PRs las imágenes solo se construyen para `punta_a_punta` y se descartan, y `publicar` sale como omitido, como en la [ejecución del PR #37](https://github.com/danycaste1304/ReservaU_Pset4/actions/runs/50402642687).

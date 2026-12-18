@@ -1,7 +1,8 @@
 name: Rollback
 
-# Vuelve un ambiente a una versión anterior usando las imágenes que ya están en ghcr.io.
+# Vuelve producción a una versión anterior usando las imágenes que ya están en ghcr.io.
 # No reconstruye nada: solo cambia la imagen que usa Render.
+# Hay que lanzarlo desde main, porque el ambiente prod solo acepta esa rama.
 on:
   workflow_dispatch:
     inputs:
@@ -9,14 +10,6 @@ on:
         description: SHA completo del commit al que se quiere volver
         required: true
         type: string
-      ambiente:
-        description: Ambiente donde se hace el rollback
-        required: true
-        default: prod
-        type: choice
-        options:
-          - prod
-          - dev
 
 permissions:
   contents: read
@@ -28,10 +21,14 @@ jobs:
       contents: read
       packages: read
     steps:
-      - name: Revisar el SHA
+      - name: Revisar la rama y el SHA
         env:
           SHA: ${{ inputs.sha }}
         run: |
+          if [ "$GITHUB_REF_NAME" != "main" ]; then
+            echo "::error::Lanza el rollback desde main, no desde '$GITHUB_REF_NAME'."
+            exit 1
+          fi
           if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::'$SHA' no es un SHA completo de 40 caracteres."
             exit 1
@@ -60,35 +57,16 @@ jobs:
     needs: validar
     runs-on: ubuntu-latest
     environment:
-      name: ${{ inputs.ambiente }}
+      name: prod
       url: ${{ vars.URL_WEB }}
     # Mismo turno que el job desplegar de ci.yml, para que un rollback y un despliegue no se crucen.
     concurrency:
-      group: desplegar-${{ inputs.ambiente == 'prod' && 'main' || 'dev' }}
+      group: desplegar-main
       cancel-in-progress: false
-    permissions:
-      contents: read
-      packages: write
     outputs:
       url_api: ${{ vars.URL_API }}
       url_web: ${{ vars.URL_WEB }}
     steps:
-      - name: Iniciar sesión en ghcr.io
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Mover la etiqueta del ambiente a ese SHA
-        env:
-          SHA: ${{ inputs.sha }}
-          AMBIENTE: ${{ inputs.ambiente }}
-        run: |
-          duenio="${GITHUB_REPOSITORY_OWNER,,}"
-          for servicio in api web; do
-            imagen="ghcr.io/$duenio/reservau-$servicio"
-            docker buildx imagetools create -t "$imagen:$AMBIENTE" "$imagen:$SHA"
-          done
       - name: Pedir a Render que use las imágenes de ese SHA
         env:
           SHA: ${{ inputs.sha }}
@@ -121,19 +99,18 @@ jobs:
           url-api: ${{ needs.desplegar.outputs.url_api }}
           url-web: ${{ needs.desplegar.outputs.url_web }}
           sha: ${{ inputs.sha }}
-          entorno: ${{ inputs.ambiente }}
+          entorno: prod
       - name: Medir cuánto tardó el rollback
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ inputs.sha }}
-          AMBIENTE: ${{ inputs.ambiente }}
         run: |
           inicio=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
           segundos=$(( $(date -u +%s) - $(date -u -d "$inicio" +%s) ))
           minutos=$(( segundos / 60 ))
           resto=$(( segundos % 60 ))
           {
-            echo "## Rollback de $AMBIENTE"
+            echo "## Rollback de producción"
             echo ""
             echo "- SHA: \`$SHA\`"
             echo "- Inicio: $inicio"

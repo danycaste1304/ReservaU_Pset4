@@ -55,7 +55,9 @@ runs:
           echo "::error::Falta la variable URL_WEB en el ambiente."
           exit 1
         fi
-        until curl -fsS "${URL_WEB%/}/_stcore/health"; do
-          echo "La web todavía no responde."
+        until codigo=$(curl -sS -o /dev/null -w '%{http_code}' "${URL_WEB%/}/") &&
+              [ "$codigo" = "200" ]; do
+          echo "La web todavía no responde 200. Código: ${codigo:-sin respuesta}"
           sleep 10
         done
+        echo "La web respondió 200."

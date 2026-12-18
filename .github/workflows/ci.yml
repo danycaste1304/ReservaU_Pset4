@@ -64,6 +64,7 @@ jobs:
         run: pytest -m "not e2e" --cov --cov-report=term-missing
 
   punta_a_punta:
+    needs: calidad
     runs-on: ubuntu-latest
     env:
       BUILD_SHA: ${{ github.sha }}
@@ -98,7 +99,7 @@ jobs:
   # Sube las imágenes a ghcr.io solo cuando algo entra a dev o main, nunca en un PR.
   publicar:
     if: github.event_name == 'push'
-    needs: [calidad, punta_a_punta]
+    needs: punta_a_punta
     runs-on: ubuntu-latest
     permissions:
       contents: read

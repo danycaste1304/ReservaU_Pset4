@@ -1,82 +1,96 @@
-# Despliegue y flujo de cambios — PSet 4
+# Despliegue y flujo de desarrollo — PSet 4
 
 ## Diagrama de despliegue
 
-Qué corre dónde y qué secreto usa cada parte. GitHub Actions construye las imágenes una sola vez, las guarda en ghcr.io y Render las baja según el SHA.
+Qué corre en cada lugar y dónde se guarda cada secreto. GitHub Actions construye las imágenes, las guarda en ghcr.io y Render las baja por SHA.
 
 ```mermaid
 flowchart LR
     subgraph github["GitHub: danycaste1304/ReservaU_Pset4"]
-        repo["Repositorio<br/>ramas dev y main"]
-        actions["GitHub Actions<br/>ci.yml y rollback.yml"]
-        envdev["Ambiente dev<br/>RENDER_DEPLOY_HOOK_API / WEB<br/>URL_API, URL_WEB"]
-        envprod["Ambiente prod<br/>mismos nombres, otros valores<br/>pide aprobación"]
+        repo["Repositorio<br/>ramas dev y main<br/>sin secretos"]
+        subgraph actions["GitHub Actions"]
+            ci["ci.yml<br/>origen, calidad, punta_a_punta,<br/>publicar, desplegar, humo"]
+            rb["rollback.yml<br/>validar, desplegar, humo"]
+        end
+        envdev["Ambiente dev (rama dev)<br/>Secretos: RENDER_DEPLOY_HOOK_API,<br/>RENDER_DEPLOY_HOOK_WEB<br/>Variables: URL_API, URL_WEB"]
+        envprod["Ambiente prod (rama main)<br/>Secretos y variables con los mismos<br/>nombres y otros valores<br/>Aprobación de otro integrante"]
     end
 
-    ghcr[("ghcr.io<br/>reservau-api:SHA / :dev / :prod<br/>reservau-web:SHA / :dev / :prod")]
+    ghcr[("ghcr.io/danycaste1304<br/>reservau-api y reservau-web<br/>tags: SHA y dev o prod")]
 
-    subgraph renderdev["Render: cuenta de dev"]
-        webdev["reservau-web-dev<br/>Streamlit<br/>API_URL, PORT"]
-        apidev["reservau-api-dev<br/>FastAPI<br/>DATABASE_URL, ENTORNO=dev, PORT"]
-        dbdev[("PostgreSQL dev")]
+    subgraph render["Render, plan Free"]
+        subgraph rdev["Desarrollo"]
+            webdev["reservau-web-dev<br/>Variables: API_URL, PORT"]
+            apidev["reservau-api-dev<br/>Secretos: DATABASE_URL, ADMIN_CLAVE<br/>Variables: ENTORNO=dev, ADMIN_EMAIL, PORT"]
+            dbdev[("PostgreSQL<br/>de desarrollo")]
+        end
+        subgraph rprod["Producción"]
+            webprod["reservau-web-prod<br/>Variables: API_URL, PORT"]
+            apiprod["reservau-api-prod<br/>Secretos: DATABASE_URL, ADMIN_CLAVE<br/>Variables: ENTORNO=prod, ADMIN_EMAIL, PORT"]
+            dbprod[("PostgreSQL<br/>de producción<br/>en otra cuenta de Render")]
+        end
     end
 
-    subgraph renderprod["Render: cuenta de prod"]
-        webprod["reservau-web-prod<br/>Streamlit<br/>API_URL, PORT"]
-        apiprod["reservau-api-prod<br/>FastAPI<br/>DATABASE_URL, ENTORNO=prod, PORT"]
-        dbprod[("PostgreSQL prod")]
-    end
-
-    repo --> actions
-    actions -- "publicar: docker push" --> ghcr
-    actions -- "desplegar dev: deploy hook + imgURL" --> envdev
-    actions -- "desplegar prod: deploy hook + imgURL" --> envprod
-    envdev -.-> apidev
-    envdev -.-> webdev
-    envprod -.-> apiprod
-    envprod -.-> webprod
-    ghcr -- "imagen por SHA" --> apidev
-    ghcr -- "imagen por SHA" --> webdev
-    ghcr -- "imagen por SHA" --> apiprod
-    ghcr -- "imagen por SHA" --> webprod
-    webdev -- "/v2/ y /health" --> apidev
+    repo --> ci
+    ci -->|"publicar: sube las imágenes con GITHUB_TOKEN"| ghcr
+    ci --> envdev
+    ci --> envprod
+    rb --> envprod
+    envdev -->|"deploy hook + imgURL"| rdev
+    envprod -->|"deploy hook + imgURL"| rprod
+    ghcr -->|"imagen por SHA"| rdev
+    ghcr -->|"imagen por SHA"| rprod
+    webdev -->|"HTTP: /v2/ y /health"| apidev
     apidev --> dbdev
-    webprod -- "/v2/ y /health" --> apiprod
+    webprod -->|"HTTP: /v2/ y /health"| apiprod
     apiprod --> dbprod
 ```
 
-Los deploy hooks y las URLs se guardan en los ambientes de GitHub. `DATABASE_URL` y las credenciales de admin están solo en las variables de cada servicio de Render. Ninguno de estos valores está en el repositorio.
+| Secreto | Dónde se guarda |
+|---|---|
+| `RENDER_DEPLOY_HOOK_API`, `RENDER_DEPLOY_HOOK_WEB` | Ambientes `dev` y `prod` de GitHub, cada uno con sus valores |
+| `DATABASE_URL`, `ADMIN_CLAVE` | Variables de cada servicio de la API en Render |
+| `GITHUB_TOKEN` | Lo crea GitHub Actions en cada ejecución y vence al terminar |
 
-## Diagrama de flujo
+Ninguno está en el repositorio.
+
+## Diagrama de flujo de desarrollo
 
 Cómo llega un cambio desde una rama hasta producción, y cómo se vuelve atrás.
 
 ```mermaid
 flowchart TD
-    rama["Rama feat/*, fix/*, test/*, ci/* o docs/*<br/>sale de dev"] --> prdev["PR hacia dev"]
-    prdev --> checks1{"calidad y punta_a_punta<br/>+ 1 aprobación"}
-    checks1 -- "falla" --> rama
-    checks1 -- "pasa" --> mergedev["Merge a dev"]
+    rama["Rama de trabajo creada desde dev<br/>feat/*, fix/*, test/*, ci/*, docs/*"] --> prdev["PR hacia dev<br/>con Closes #N"]
+    prdev --> caldev{"calidad"}
+    caldev -->|"falla"| rama
+    caldev -->|"pasa"| e2edev{"punta_a_punta"}
+    e2edev -->|"falla"| rama
+    e2edev -->|"pasa"| revdev{"Aprobación de<br/>otro integrante"}
+    revdev -->|"pide cambios"| rama
+    revdev -->|"aprueba"| mergedev["Merge a dev"]
 
-    mergedev --> pubdev["publicar<br/>build, /health con docker run,<br/>push :sha y :dev"]
-    pubdev --> despdev["desplegar dev<br/>automático"]
-    despdev --> humodev{"humo dev<br/>máx. 5 min"}
-    humodev -- "falla" --> rama
+    mergedev --> pubdev["Push a dev: calidad, punta_a_punta<br/>y publicar con tags SHA y dev"]
+    pubdev --> despdev["desplegar en dev<br/>automático"]
+    despdev --> humodev{"humo en dev<br/>máximo 5 min"}
+    humodev -->|"falla"| rama
+    humodev -->|"pasa"| prmain["PR de dev hacia main"]
 
-    humodev -- "pasa" --> prmain["PR de dev hacia main"]
-    prmain --> checks2{"origen + calidad + punta_a_punta<br/>+ 1 aprobación"}
-    checks2 -- "pasa" --> mergemain["Merge a main"]
-    mergemain --> pubprod["publicar<br/>push :sha y :prod"]
-    pubprod --> aprob{"Aprobación del ambiente prod<br/>otra persona"}
-    aprob -- "aprobada" --> despprod["desplegar prod"]
-    despprod --> humoprod{"humo prod<br/>máx. 5 min"}
-    humoprod -- "pasa" --> listo["Producción con el SHA nuevo"]
+    prmain --> checksmain{"origen, calidad<br/>y punta_a_punta"}
+    checksmain -->|"falla"| rama
+    checksmain -->|"pasa"| revmain{"Aprobación de<br/>otro integrante"}
+    revmain -->|"pide cambios"| rama
+    revmain -->|"aprueba"| mergemain["Merge a main"]
 
-    humoprod -- "falla o hay un incidente" --> rollback["rollback.yml a mano<br/>SHA anterior + ambiente"]
-    listo -.->|"incidente después"| rollback
-    rollback --> validar["validar<br/>SHA y que existan las imágenes"]
-    validar --> aprobrb{"Aprobación de prod"}
-    aprobrb --> desprb["desplegar<br/>mueve :prod al SHA y llama a Render<br/>sin reconstruir"]
-    desprb --> humorb{"humo<br/>/health devuelve el SHA pedido"}
-    humorb --> medir["Resumen con el tiempo total<br/>falla si pasa de 10 min"]
+    mergemain --> pubprod["Push a main: calidad, punta_a_punta<br/>y publicar con tags SHA y prod"]
+    pubprod --> aprob{"Aprobación del ambiente prod<br/>por otro integrante"}
+    aprob -->|"aprueba"| despprod["desplegar en prod"]
+    despprod --> humoprod{"humo en prod<br/>máximo 5 min"}
+    humoprod -->|"pasa"| listo["Producción con el SHA nuevo"]
+
+    humoprod -->|"falla"| rollback["rollback.yml a mano desde main<br/>con el SHA anterior"]
+    listo -.->|"incidente"| rollback
+    rollback --> validar["validar<br/>el SHA y sus imágenes"]
+    validar --> aprobrb{"Aprobación del<br/>ambiente prod"}
+    aprobrb -->|"aprueba"| desprb["desplegar<br/>la imagen existente, sin reconstruir"]
+    desprb --> humorb["humo<br/>/health devuelve el SHA pedido<br/>y se mide el tiempo"]
 ```
