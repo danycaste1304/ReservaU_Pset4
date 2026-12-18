@@ -131,7 +131,7 @@ Para ejecutar la aplicación web sin Docker (con la API corriendo en `8000`),
 instala `web/requirements.txt` y ejecuta:
 
 ```bash
-PYTHONPATH=. API_URL=[http://127.0.0.1:8000](http://127.0.0.1:8000) streamlit run web/app.py
+PYTHONPATH=. API_URL=http://127.0.0.1:8000 streamlit run web/app.py
 ```
 
 ## Variables de entorno
