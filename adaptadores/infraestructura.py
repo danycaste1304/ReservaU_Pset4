@@ -1,4 +1,5 @@
 from collections import deque
+import secrets
 from datetime import datetime, timedelta
 from threading import RLock
 
@@ -198,7 +199,7 @@ class RegistroUsuarios:
             usuario = self._usuarios.get(email)
             if usuario is None or not usuario.verificar(clave):
                 raise ValueError("Credenciales inválidas")
-            token = f"sesion:{email}"
+            token = secrets.token_urlsafe(32)
             self._sesiones[token] = email
             return token
 
