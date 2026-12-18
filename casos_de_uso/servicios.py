@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from dominio.modelo import (
     Bloqueo, CalendarioRecurso, CanchaPrincipal, ConfiguracionReglas, FabricaReservas,
-    Franja, GARANTIA_CANCHA, ListaEspera, Recurso, ReservaRecurrenteBuilder,
+    Franja, GARANTIA_CANCHA, Recurso, ReservaRecurrenteBuilder,
     Usuario, politica_cancelacion,
 )
 
