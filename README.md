@@ -20,7 +20,7 @@ El código se trasladó a la raíz del repositorio. El único cambio está en `a
 |---|---|
 | `dominio/` | Reglas de negocio |
 | `casos_de_uso/` | Operaciones de ReservaU y puertos |
-| `adaptadores/` | API simulada, repositorios e infraestructura simulada |
+| `adaptadores/` | API HTTP, repositorios en memoria, SQLite y PostgreSQL, e infraestructura simulada |
 | `simulacion.py` | Escenarios del PSet 3 |
 | `docs/` | [Requerimientos del PSet 4](docs/requerimientos-pset4.md) |
 | `pset-03/` | Documentación original del PSet 3 |
@@ -35,8 +35,12 @@ python simulacion.py
 
 ## API HTTP local
 
-La API usa los adaptadores en memoria hasta integrar PostgreSQL en el PR-1.3.
-Requiere Python y las dependencias de `requirements.txt`:
+La API usa adaptadores en memoria si `DATABASE_URL` está vacío. Si se configura,
+usa PostgreSQL para reservas, usuarios, sesiones, claves de idempotencia y cobros
+simulados. La mensajería sigue simulada; `dev` y `prod` usan la hora real de Ecuador y
+las pruebas conservan el reloj simulado. Cada ambiente (`dev` y `prod`)
+debe tener su propia base; no ejecutes pruebas contra la base de producción.
+Requiere Python 3.12 y las dependencias de `requirements.txt`:
 
 ```bash
 python -m pip install -r requirements.txt
@@ -51,6 +55,23 @@ python -m pytest -q tests/test_http.py
 python simulacion.py
 ```
 
+Para usar PostgreSQL local, crea una base vacía y coloca su conexión en
+`DATABASE_URL` dentro de `.env`. Carga el archivo antes de iniciar Uvicorn.
+Las tablas se crean al arrancar; no se cargan reservas ficticias:
+
+```bash
+set -a
+source .env
+set +a
+python -m uvicorn adaptadores.servidor:app --reload
+```
+
+Para ejecutar las pruebas de PostgreSQL, configura `TEST_DATABASE_URL` con una
+base efímera cuyo nombre contenga `test` o `prueba` y ejecuta
+`python -m pytest -q`. En CI también puede usarse `DATABASE_URL` del servicio
+PostgreSQL efímero; su nombre debe contener `test` o `prueba`. La API exige `DATABASE_URL` cuando `ENTORNO` es
+`dev` o `prod`.
+
 La documentación interactiva queda en `http://127.0.0.1:8000/docs`.
 `GET /health` devuelve `estado`, `entorno` (valor de `ENTORNO`, por defecto `local`)
 y `sha` (valor de `BUILD_SHA`, por defecto `desconocido`). El Dockerfile de
@@ -61,6 +82,16 @@ tras verificar correo y contraseña. Las rutas de reservas y pagos reciben ese
 valor en la cabecera `Authorization`. Para crear un administrador local, configura
 `ADMIN_EMAIL` y `ADMIN_CLAVE` en el entorno antes de iniciar Uvicorn; no hay una
 contraseña administrativa predeterminada en el servidor.
+
+Para la interfaz de este PSet, `GET /v2/usuarios` muestra las cuentas existentes y
+`POST /v2/sesiones/seleccion` recibe `{"email": "..."}` y entrega un token sin pedir
+contraseña. El cliente web usa ese token en `Authorization`. Esta selección es una
+simplificación de la demostración: un sistema real exigiría iniciar sesión antes
+de reservar o ejecutar acciones administrativas. La ruta no crea usuarios ni
+reservas ficticias; la base de producción solo inicia con el administrador
+configurado en el entorno. Para que aparezcan estudiantes en el selector, se
+registran con `POST /v2/usuarios`; un administrador puede asignar el rol de
+capitán mediante `POST /v2/prioridades`.
 
 ## Variables de entorno
 
