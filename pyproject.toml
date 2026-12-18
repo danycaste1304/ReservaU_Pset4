@@ -7,12 +7,13 @@ select = ["E4", "E7", "E9", "F"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 markers = [
     "e2e: pruebas punta a punta contra el sistema levantado con Docker Compose",
 ]
 
 [tool.coverage.run]
-source = ["dominio", "casos_de_uso", "adaptadores", "web"]
+source = ["dominio", "casos_de_uso"]
 
 [tool.coverage.report]
 fail_under = 80

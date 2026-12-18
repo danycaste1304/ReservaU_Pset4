@@ -73,7 +73,7 @@ Cada PR hacia `dev` o `main` corre [`.github/workflows/ci.yml`](.github/workflow
 | Job | Qué revisa |
 |---|---|
 | `origen` | Solo en PRs hacia `main`: que vengan de `dev`. |
-| `calidad` | `ruff` y las pruebas con una base PostgreSQL temporal. Falla si la cobertura baja del 80 %. |
+| `calidad` | `ruff` y las pruebas con una base PostgreSQL temporal. Falla si la cobertura de `dominio/` y `casos_de_uso/` baja del 80 %. |
 | `punta_a_punta` | Levanta el sistema con Docker Compose y corre las pruebas marcadas con `@pytest.mark.e2e`. |
 
 Para correr lo mismo que `calidad` en tu computadora:
