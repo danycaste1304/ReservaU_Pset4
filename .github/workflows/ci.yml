@@ -6,9 +6,10 @@ on:
   push:
     branches: [dev, main]
 
+# En los PRs se cancela la corrida anterior; en dev y main no, para no cortar publicar o desplegar a la mitad.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -116,10 +117,12 @@ jobs:
       - name: Construir imagen de la API
         run: |
           docker build --build-arg BUILD_SHA="$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             -t "$IMAGEN_API:$GITHUB_SHA" -t "$IMAGEN_API:$AMBIENTE" .
       - name: Construir imagen de la web
         run: |
           docker build -f web/Dockerfile \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             -t "$IMAGEN_WEB:$GITHUB_SHA" -t "$IMAGEN_WEB:$AMBIENTE" .
       - name: Probar /health de la API con docker run
         run: |
@@ -156,4 +159,78 @@ jobs:
           for imagen in "$IMAGEN_API" "$IMAGEN_WEB"; do
             docker push "$imagen:$GITHUB_SHA"
             docker push "$imagen:$AMBIENTE"
+          done
+
+  # Lo que entra a dev se despliega solo; lo que entra a main espera la aprobación del ambiente prod.
+  desplegar:
+    if: github.event_name == 'push'
+    needs: publicar
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+      url: ${{ vars.URL_WEB }}
+    # Un despliegue a la vez por ambiente; el que llega después espera, no cancela al otro.
+    concurrency:
+      group: desplegar-${{ github.ref_name }}
+      cancel-in-progress: false
+    outputs:
+      url_api: ${{ vars.URL_API }}
+      url_web: ${{ vars.URL_WEB }}
+      entorno: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+    steps:
+      - name: Pedir a Render que use las imágenes de este commit
+        env:
+          HOOK_API: ${{ secrets.RENDER_DEPLOY_HOOK_API }}
+          HOOK_WEB: ${{ secrets.RENDER_DEPLOY_HOOK_WEB }}
+        run: |
+          if [ -z "$HOOK_API" ] || [ -z "$HOOK_WEB" ]; then
+            echo "::error::Faltan los secretos RENDER_DEPLOY_HOOK_API o RENDER_DEPLOY_HOOK_WEB en el ambiente."
+            exit 1
+          fi
+          duenio="${GITHUB_REPOSITORY_OWNER,,}"
+          for servicio in api web; do
+            if [ "$servicio" = api ]; then hook="$HOOK_API"; else hook="$HOOK_WEB"; fi
+            imagen="ghcr.io/$duenio/reservau-$servicio:$GITHUB_SHA"
+            echo "Desplegando $imagen"
+            curl -fsS -X POST -G --data-urlencode "imgURL=$imagen" "$hook" > /dev/null
+          done
+
+  # Revisa que lo desplegado responda y sea la versión correcta. No crea datos.
+  humo:
+    needs: desplegar
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      URL_API: ${{ needs.desplegar.outputs.url_api }}
+      URL_WEB: ${{ needs.desplegar.outputs.url_web }}
+      ENTORNO: ${{ needs.desplegar.outputs.entorno }}
+    steps:
+      - name: Esperar a que la API muestre este commit
+        run: |
+          if [ -z "$URL_API" ] || [ -z "$URL_WEB" ]; then
+            echo "::error::Faltan las variables URL_API o URL_WEB en el ambiente."
+            exit 1
+          fi
+          URL_API="${URL_API%/}"
+          until respuesta=$(curl -fsS "$URL_API/health") &&
+                [ "$(echo "$respuesta" | jq -r .sha)" = "$GITHUB_SHA" ]; do
+            echo "Todavía no está la versión nueva. Respuesta: ${respuesta:-sin respuesta}"
+            sleep 10
+          done
+          echo "Respuesta: $respuesta"
+          estado=$(echo "$respuesta" | jq -r .estado)
+          if [ "$estado" != "ok" ]; then
+            echo "::error::/health dice estado '$estado' y se esperaba 'ok'."
+            exit 1
+          fi
+          entorno=$(echo "$respuesta" | jq -r .entorno)
+          if [ "$entorno" != "$ENTORNO" ]; then
+            echo "::error::/health dice entorno '$entorno' y se esperaba '$ENTORNO'."
+            exit 1
+          fi
+      - name: Revisar que la web responda
+        run: |
+          until curl -fsS "${URL_WEB%/}/_stcore/health"; do
+            echo "La web todavía no responde."
+            sleep 10
           done
