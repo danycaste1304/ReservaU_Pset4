@@ -65,6 +65,8 @@ jobs:
   punta_a_punta:
     runs-on: ubuntu-latest
     env:
+      ENTORNO: e2e
+      COMPOSE_PROJECT_NAME: reservau-e2e
       BUILD_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
@@ -78,15 +80,7 @@ jobs:
       - name: Levantar el sistema
         run: docker compose up --build --detach --wait
       - name: Pruebas e2e
-        run: |
-          set +e
-          pytest -m e2e
-          codigo=$?
-          if [ "$codigo" -eq 5 ]; then
-            echo "::warning::Todavía no hay pruebas marcadas con @pytest.mark.e2e."
-            exit 0
-          fi
-          exit "$codigo"
+        run: pytest -m e2e -v
       - name: Ver logs si algo falló
         if: failure()
         run: docker compose logs
