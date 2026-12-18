@@ -72,7 +72,7 @@ python -m uvicorn adaptadores.servidor:app --reload
 
 Para ejecutar las pruebas de PostgreSQL, configura `TEST_DATABASE_URL` con una
 base efímera cuyo nombre contenga `test` o `prueba` y ejecuta
-`python -m pytest -q`. En CI también puede usarse `DATABASE_URL` del servicio
+`python -m pytest -q -m "not e2e"`. En CI también puede usarse `DATABASE_URL` del servicio
 PostgreSQL efímero; su nombre debe contener `test` o `prueba`. La API exige `DATABASE_URL` cuando `ENTORNO` es
 `dev` o `prod`.
 
@@ -156,3 +156,26 @@ python -m pip install -r requirements-dev.txt
 ruff check .
 pytest -m "not e2e" --cov --cov-report=term-missing
 ```
+
+### Pruebas de punta a punta con Docker Compose
+
+Desde la raíz del repositorio, instala las dependencias de desarrollo y deja libres los puertos 8000 y 8501. Usa Docker Compose con el proyecto exclusivo `reservau-e2e`. Su volumen de PostgreSQL es desechable y está separado de la base de desarrollo y de `TEST_DATABASE_URL`.
+
+En PowerShell, ejecuta en una terminal nueva:
+
+```powershell
+python -m pip install -r requirements-dev.txt
+$env:COMPOSE_PROJECT_NAME = "reservau-e2e"
+$env:ENTORNO = "e2e"
+$env:BUILD_SHA = git rev-parse HEAD
+try {
+    docker compose up --build --detach --wait
+    if ($LASTEXITCODE) { throw "Falló el arranque de Compose" }
+    python -m pytest -m e2e -v
+    if ($LASTEXITCODE) { throw "Falló la ejecución E2E" }
+} finally {
+    docker compose -p reservau-e2e down --volumes
+}
+```
+
+Las pruebas verifican `/health` antes de crear datos, usan HTTP contra la API local y comprueban la salud de Streamlit. El job `punta_a_punta` falla si pytest no encuentra pruebas E2E. El job `calidad` excluye esas pruebas y exige una cobertura conjunta mínima del 80 % para `dominio/` y `casos_de_uso/`.
