@@ -148,6 +148,8 @@ Cada PR y cada push a `dev` o `main` corre [`.github/workflows/ci.yml`](.github/
 | `calidad` | `ruff` y las pruebas con una base PostgreSQL temporal. Falla si la cobertura de `dominio/` y `casos_de_uso/` baja del 80 %. |
 | `punta_a_punta` | Levanta el sistema con Docker Compose y corre las pruebas marcadas con `@pytest.mark.e2e`. |
 | `publicar` | Solo en push a `dev` o `main`, después de `calidad` y `punta_a_punta`: construye las imágenes, revisa que `/health` devuelva el SHA del commit y las sube a `ghcr.io/<dueño>/reservau-api` y `reservau-web` con dos etiquetas, el SHA y el ambiente (`dev` o `prod`). |
+| `desplegar` | Después de `publicar`: le pide a Render que use las imágenes de ese commit. En `dev` es automático; en `main` espera la aprobación del ambiente `prod`. Un despliegue a la vez por ambiente. |
+| `humo` | Después de `desplegar`, máximo 5 minutos: espera a que `/health` muestre el SHA del commit y el ambiente correcto, y revisa que la web responda. No crea datos. |
 
 Para correr lo mismo que `calidad` en tu computadora:
 
@@ -179,3 +181,15 @@ try {
 ```
 
 Las pruebas verifican `/health` antes de crear datos, usan HTTP contra la API local y comprueban la salud de Streamlit. El job `punta_a_punta` falla si pytest no encuentra pruebas E2E. El job `calidad` excluye esas pruebas y exige una cobertura conjunta mínima del 80 % para `dominio/` y `casos_de_uso/`.
+### Configuración de los ambientes
+
+Cada ambiente de GitHub (`dev` y `prod`) necesita:
+
+| Nombre | Tipo | Valor |
+|---|---|---|
+| `RENDER_DEPLOY_HOOK_API` | Secreto | Deploy hook del servicio de la API en Render |
+| `RENDER_DEPLOY_HOOK_WEB` | Secreto | Deploy hook del servicio de la web en Render |
+| `URL_API` | Variable | URL pública de la API, sin barra final |
+| `URL_WEB` | Variable | URL pública de la web, sin barra final |
+
+En `prod` además se activa *Required reviewers* con *Prevent self-review*.
