@@ -4,7 +4,7 @@ import hashlib
 import hmac
 import secrets
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from threading import RLock
@@ -125,14 +125,15 @@ class CalendarioRecurso:
         self._observadores = {"ocupada": [], "liberada": []}
 
     def suscribir(self, evento, observador):
-        self._observadores[evento].append(observador)
+        if observador not in self._observadores[evento]:
+            self._observadores[evento].append(observador)
 
-    def avisar(self, evento, franja):
+    def avisar(self, evento, franja, destino=None):
         # Se invoca después de confirmar el cambio; el agregado no importa observadores.
         errores = []
         for observador in self._observadores[evento]:
             try:
-                observador(self.recurso, franja)
+                observador(destino or self.recurso, franja)
             except Exception as exc:
                 errores.append(exc)
         if errores:
@@ -155,8 +156,20 @@ class CalendarioRecurso:
         self.puede_confirmar(reserva)
         self._reservas.append(reserva)
 
-    def bloquear(self, franja):
+    def cerrar(self, identificador, estado, instante):
+        for indice, reserva in enumerate(self._reservas):
+            if reserva.id == identificador and reserva.estado == "ACTIVA":
+                nueva = replace(reserva, estado=estado, cerrada_en=instante)
+                self._reservas[indice] = nueva
+                return nueva
+        raise ValueError("La reserva no está activa")
+
+    def bloquear(self, franja, instante=None):
         self._bloqueos.append(franja)
+        return tuple(
+            self.cerrar(r.id, "ANULADA", instante) for r in self._reservas
+            if r.estado == "ACTIVA" and r.franja.se_solapa(franja)
+        )
 
     def reservas(self):
         return tuple(self._reservas)
