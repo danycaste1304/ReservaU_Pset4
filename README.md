@@ -21,6 +21,10 @@ El código se trasladó a la raíz del repositorio. El único cambio está en `a
 | `dominio/` | Reglas de negocio |
 | `casos_de_uso/` | Operaciones de ReservaU y puertos |
 | `adaptadores/` | API HTTP, repositorios en memoria, SQLite y PostgreSQL, e infraestructura simulada |
+| `web/` | Aplicación web en Streamlit (`app.py`), cliente HTTP `/v2/` (`cliente.py`), `requirements.txt` y `Dockerfile` |
+| `tests/` | Pruebas unitarias, de integración, de contrato y de PostgreSQL |
+| `Dockerfile` | Imagen de la API FastAPI (recibe `ARG BUILD_SHA`) |
+| `docker-compose.yml` | Levanta PostgreSQL, API y aplicación web |
 | `simulacion.py` | Escenarios del PSet 3 |
 | `docs/` | [Requerimientos del PSet 4](docs/requerimientos-pset4.md) |
 | `pset-03/` | Documentación original del PSet 3 |
@@ -74,9 +78,9 @@ PostgreSQL efímero; su nombre debe contener `test` o `prueba`. La API exige `DA
 
 La documentación interactiva queda en `http://127.0.0.1:8000/docs`.
 `GET /health` devuelve `estado`, `entorno` (valor de `ENTORNO`, por defecto `local`)
-y `sha` (valor de `BUILD_SHA`, por defecto `desconocido`). El Dockerfile de
-PR-2.4 debe pasar el SHA del commit al contenedor como `BUILD_SHA` para que
-el endpoint identifique la versión desplegada.
+y `sha` (valor de `BUILD_SHA`, por defecto `desconocido`). El `Dockerfile` de la
+API recibe `ARG BUILD_SHA` y lo expone como variable de entorno para que el
+endpoint identifique la versión desplegada.
 `POST /v2/usuarios` registra estudiantes y `POST /v2/sesiones` entrega un token
 tras verificar correo y contraseña. Las rutas de reservas y pagos reciben ese
 valor en la cabecera `Authorization`. Para crear un administrador local, configura
@@ -92,6 +96,43 @@ reservas ficticias; la base de producción solo inicia con el administrador
 configurado en el entorno. Para que aparezcan estudiantes en el selector, se
 registran con `POST /v2/usuarios`; un administrador puede asignar el rol de
 capitán mediante `POST /v2/prioridades`.
+
+## Sistema completo con Docker Compose
+
+Requiere Docker con Compose v2 (no necesita archivo `.env` para arrancar):
+
+```bash
+BUILD_SHA=$(git rev-parse HEAD) docker compose up --build --detach --wait
+```
+
+- Aplicación web (Streamlit): `http://localhost:8501`
+- API y documentación interactiva: `http://localhost:8000/docs`
+- Estado y versión: `http://localhost:8000/health`
+
+En Compose, la API usa la base interna `postgresql://postgres@db:5432/reservau` y
+la web se comunica con `http://api:8000`. Por defecto `ENTORNO` es `local` (usa
+`RelojSimulado`); pasa `ENTORNO=dev` si quieres usar `RelojSistema` para probar
+vencimientos en tiempo real. Para incluir una cuenta de administración en el
+selector, define `ADMIN_EMAIL` y `ADMIN_CLAVE` en tu `.env` o en la shell antes
+de levantar los contenedores.
+
+Para detener el sistema conservando los datos usa `docker compose down`; para
+borrar también la base local usa `docker compose down --volumes`.
+
+Las imágenes también se pueden construir por separado desde la raíz del
+repositorio:
+
+```bash
+docker build --build-arg BUILD_SHA=$(git rev-parse HEAD) -t reservau-api .
+docker build -f web/Dockerfile -t reservau-web .
+```
+
+Para ejecutar la aplicación web sin Docker (con la API corriendo en `8000`),
+instala `web/requirements.txt` y ejecuta:
+
+```bash
+PYTHONPATH=. API_URL=http://127.0.0.1:8000 streamlit run web/app.py
+```
 
 ## Variables de entorno
 
