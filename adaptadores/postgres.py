@@ -193,20 +193,20 @@ class AlmacenIdempotenciaPostgreSQL:
                     raise ErrorClaveReutilizada("La clave ya existe con otro cuerpo")
                 if fila["respuesta"] is not None:
                     return tuple(json.loads(fila["respuesta"]))
-                try:
-                    respuesta = recuperar() if recuperar else None
-                    if respuesta is None:
+                # Una recuperación fallida no demuestra que la operación anterior
+                # no se confirmó; la clave pendiente debe conservarse.
+                respuesta = recuperar() if recuperar else None
+                if respuesta is None:
+                    try:
                         respuesta = accion()
-                except RespuestaPerdida:
-                    # El cobro pudo haberse confirmado antes de perder la respuesta.
-                    # Conservamos el cuerpo para rechazar un reintento distinto.
-                    raise
-                except Exception:
-                    # Un rechazo normal no consume la clave. Un proceso que cae
-                    # conserva la fila pendiente para que el siguiente la recupere.
-                    c.execute("""DELETE FROM idempotencia WHERE ruta=%s AND clave=%s
-                                 AND respuesta IS NULL""", (ruta, clave))
-                    raise
+                    except RespuestaPerdida:
+                        # El cobro pudo confirmarse antes de perder la respuesta.
+                        raise
+                    except (ValueError, PermissionError):
+                        # Un rechazo de negocio sí permite reutilizar la clave.
+                        c.execute("""DELETE FROM idempotencia WHERE ruta=%s AND clave=%s
+                                     AND respuesta IS NULL""", (ruta, clave))
+                        raise
                 c.execute("""UPDATE idempotencia SET respuesta=%s
                              WHERE ruta=%s AND clave=%s""",
                           (json.dumps(respuesta), ruta, clave))

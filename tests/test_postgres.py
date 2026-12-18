@@ -15,7 +15,9 @@ from psycopg.conninfo import conninfo_to_dict
 
 from adaptadores.bootstrap import construir_servicio
 from adaptadores.http import crear_app
+from adaptadores.infraestructura import ErrorClaveReutilizada
 from adaptadores.postgres import (
+    AlmacenIdempotenciaPostgreSQL,
     BasePostgreSQL,
     RegistroUsuariosPostgreSQL,
     RepositorioPostgreSQL,
@@ -60,6 +62,35 @@ def _limpiar_tablas(base):
     """
     with base.conectar() as c:
         c.execute("TRUNCATE sesiones, usuarios, reservas, bloqueos, idempotencia, cobros")
+
+
+def test_fallo_al_recuperar_conserva_clave_y_cuerpo(base):
+    almacen = AlmacenIdempotenciaPostgreSQL(base)
+    ruta, clave = "/v2/reservas:token", uuid4().hex
+    cuerpo = '{"recurso":"Norte-sala1"}'
+    with base.conectar() as c:
+        c.execute("INSERT INTO idempotencia(ruta, clave, cuerpo) VALUES (%s,%s,%s)",
+                  (ruta, clave, cuerpo))
+
+    def recuperar_con_fallo():
+        raise RuntimeError("Fallo temporal al recuperar")
+
+    with pytest.raises(RuntimeError, match="Fallo temporal al recuperar"):
+        almacen.ejecutar(ruta, clave, cuerpo, lambda: pytest.fail("No debe repetir la acción"),
+                         recuperar_con_fallo)
+
+    with base.conectar() as c:
+        fila = c.execute("SELECT cuerpo, respuesta FROM idempotencia WHERE ruta=%s AND clave=%s",
+                         (ruta, clave)).fetchone()
+    assert fila == {"cuerpo": cuerpo, "respuesta": None}
+    with pytest.raises(ErrorClaveReutilizada):
+        almacen.ejecutar(ruta, clave, '{"recurso":"Norte-sala2"}',
+                         lambda: pytest.fail("No debe repetir la acción"))
+
+    respuesta = (201, {"id": "reserva-original"})
+    assert almacen.ejecutar(ruta, clave, cuerpo,
+                           lambda: pytest.fail("No debe repetir la acción"),
+                           lambda: respuesta) == respuesta
 
 
 def test_confirmaciones_concurrentes_comparten_calendario(base):
