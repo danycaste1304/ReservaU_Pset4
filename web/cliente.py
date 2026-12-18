@@ -11,7 +11,7 @@ import json
 import os
 from typing import Any, Callable, Sequence
 import urllib.error
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 import urllib.request
 from uuid import uuid4
 
@@ -161,12 +161,16 @@ class ClienteReservaU:
             error=_mensaje_error(estado, datos),
         )
 
-    def registrar_usuario(self, email: str, clave: str) -> RespuestaAPI:
-        return self._solicitar(
-            "POST",
-            "/v2/usuarios",
-            cuerpo={"email": email, "clave": clave},
-        )
+    def registrar_usuario(
+        self,
+        email: str,
+        clave: str,
+        equipo: str | None = None,
+    ) -> RespuestaAPI:
+        cuerpo: dict[str, Any] = {"email": email, "clave": clave}
+        if equipo:
+            cuerpo["equipo"] = equipo
+        return self._solicitar("POST", "/v2/usuarios", cuerpo=cuerpo)
 
     def iniciar_sesion(self, email: str, clave: str) -> RespuestaAPI:
         return self._solicitar(
@@ -180,8 +184,23 @@ class ClienteReservaU:
 
     def seleccionar_usuario(self, email: str) -> RespuestaAPI:
         return self._solicitar(
-            "POST", "/v2/sesiones/seleccion", cuerpo={"email": email},
+            "POST",
+            "/v2/sesiones/seleccion",
+            cuerpo={"email": email},
         )
+
+    def listar_espacios(self, token: str) -> RespuestaAPI:
+        return self._solicitar("GET", "/v2/espacios", token=token)
+
+    def consultar_disponibilidad(
+        self,
+        token: str,
+        nodo_id: str,
+        inicio: str,
+        fin: str,
+    ) -> RespuestaAPI:
+        consulta = urlencode({"nodo_id": nodo_id, "inicio": inicio, "fin": fin})
+        return self._solicitar("GET", f"/v2/disponibilidad?{consulta}", token=token)
 
     def listar_reservas(self, token: str) -> RespuestaAPI:
         return self._solicitar("GET", "/v2/reservas", token=token)
@@ -247,3 +266,140 @@ class ClienteReservaU:
             token=token,
             clave_idempotencia=clave_idempotencia,
         )
+
+    def unirse_lista_espera(
+        self,
+        token: str,
+        recurso: str,
+        inicio: str,
+        fin: str,
+    ) -> RespuestaAPI:
+        return self._solicitar(
+            "POST",
+            "/v2/lista-espera",
+            cuerpo={"recurso": recurso, "inicio": inicio, "fin": fin},
+            token=token,
+        )
+
+    def listar_ofertas(self, token: str) -> RespuestaAPI:
+        return self._solicitar("GET", "/v2/ofertas", token=token)
+
+    def aceptar_oferta(
+        self,
+        token: str,
+        id_oferta: str,
+        clave_idempotencia: str,
+    ) -> RespuestaAPI:
+        ruta = f"/v2/ofertas/{quote(id_oferta, safe='')}/aceptar"
+        return self._solicitar(
+            "POST",
+            ruta,
+            token=token,
+            clave_idempotencia=clave_idempotencia,
+        )
+
+    def crear_reserva_recurrente(
+        self,
+        token: str,
+        recurso: str,
+        inicio: str,
+        fin: str,
+        semanas: int,
+        clave_idempotencia: str,
+        equipos: Sequence[str] = (),
+        notas: str = "",
+    ) -> RespuestaAPI:
+        cuerpo: dict[str, Any] = {
+            "recurso": recurso,
+            "inicio": inicio,
+            "fin": fin,
+            "semanas": semanas,
+            "notas": notas,
+        }
+        if equipos:
+            cuerpo["equipos"] = list(equipos)
+        return self._solicitar(
+            "POST",
+            "/v2/reservas-recurrentes",
+            cuerpo=cuerpo,
+            token=token,
+            clave_idempotencia=clave_idempotencia,
+        )
+
+    def listar_reservas_admin(
+        self,
+        token: str,
+        sede: str | None = None,
+        inicio: str | None = None,
+        fin: str | None = None,
+    ) -> RespuestaAPI:
+        params: dict[str, str] = {}
+        if sede:
+            params["sede"] = sede
+        if inicio:
+            params["inicio"] = inicio
+        if fin:
+            params["fin"] = fin
+        ruta = "/v2/admin/reservas"
+        if params:
+            ruta = f"{ruta}?{urlencode(params)}"
+        return self._solicitar("GET", ruta, token=token)
+
+    def crear_bloqueo(
+        self,
+        token: str,
+        recursos: Sequence[str],
+        franjas: Sequence[dict[str, str]],
+        motivo: str,
+        equipo_montaje: Sequence[str] = (),
+    ) -> RespuestaAPI:
+        cuerpo: dict[str, Any] = {
+            "recursos": list(recursos),
+            "franjas": list(franjas),
+            "motivo": motivo,
+            "equipo_montaje": list(equipo_montaje),
+        }
+        return self._solicitar("POST", "/v2/bloqueos", cuerpo=cuerpo, token=token)
+
+    def gestionar_recurso(
+        self,
+        token: str,
+        recurso_id: str,
+        habilitado: bool | None = None,
+        horario: dict[str, str] | None = None,
+    ) -> RespuestaAPI:
+        cuerpo: dict[str, Any] = {}
+        if habilitado is not None:
+            cuerpo["habilitado"] = habilitado
+        if horario is not None:
+            cuerpo["horario"] = horario
+        ruta = f"/v2/recursos/{quote(recurso_id, safe='')}"
+        return self._solicitar("PATCH", ruta, cuerpo=cuerpo, token=token)
+
+    def asignar_prioridad(
+        self,
+        token: str,
+        email: str,
+        equipo: str,
+    ) -> RespuestaAPI:
+        return self._solicitar(
+            "POST",
+            "/v2/prioridades",
+            cuerpo={"email": email, "equipo": equipo},
+            token=token,
+        )
+
+    def obtener_reporte_ocupacion(
+        self,
+        token: str,
+        sede: str,
+        inicio: str,
+        fin: str,
+    ) -> RespuestaAPI:
+        consulta = urlencode({"sede": sede, "inicio": inicio, "fin": fin})
+        return self._solicitar(
+            "GET", f"/v2/reportes/ocupacion?{consulta}", token=token
+        )
+
+    def listar_auditoria(self, token: str) -> RespuestaAPI:
+        return self._solicitar("GET", "/v2/auditoria", token=token)
