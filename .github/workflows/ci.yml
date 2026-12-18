@@ -6,9 +6,10 @@ on:
   push:
     branches: [dev, main]
 
+# En los PRs se cancela la corrida anterior; en dev y main no, para no cortar publicar o desplegar a la mitad.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -116,10 +117,12 @@ jobs:
       - name: Construir imagen de la API
         run: |
           docker build --build-arg BUILD_SHA="$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             -t "$IMAGEN_API:$GITHUB_SHA" -t "$IMAGEN_API:$AMBIENTE" .
       - name: Construir imagen de la web
         run: |
           docker build -f web/Dockerfile \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             -t "$IMAGEN_WEB:$GITHUB_SHA" -t "$IMAGEN_WEB:$AMBIENTE" .
       - name: Probar /health de la API con docker run
         run: |
@@ -208,12 +211,18 @@ jobs:
             echo "::error::Faltan las variables URL_API o URL_WEB en el ambiente."
             exit 1
           fi
+          URL_API="${URL_API%/}"
           until respuesta=$(curl -fsS "$URL_API/health") &&
                 [ "$(echo "$respuesta" | jq -r .sha)" = "$GITHUB_SHA" ]; do
             echo "Todavía no está la versión nueva. Respuesta: ${respuesta:-sin respuesta}"
             sleep 10
           done
           echo "Respuesta: $respuesta"
+          estado=$(echo "$respuesta" | jq -r .estado)
+          if [ "$estado" != "ok" ]; then
+            echo "::error::/health dice estado '$estado' y se esperaba 'ok'."
+            exit 1
+          fi
           entorno=$(echo "$respuesta" | jq -r .entorno)
           if [ "$entorno" != "$ENTORNO" ]; then
             echo "::error::/health dice entorno '$entorno' y se esperaba '$ENTORNO'."
@@ -221,7 +230,7 @@ jobs:
           fi
       - name: Revisar que la web responda
         run: |
-          until curl -fsS "$URL_WEB/_stcore/health"; do
+          until curl -fsS "${URL_WEB%/}/_stcore/health"; do
             echo "La web todavía no responde."
             sleep 10
           done
