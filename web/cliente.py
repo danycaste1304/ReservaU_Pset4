@@ -175,6 +175,14 @@ class ClienteReservaU:
             cuerpo={"email": email, "clave": clave},
         )
 
+    def listar_usuarios(self) -> RespuestaAPI:
+        return self._solicitar("GET", "/v2/usuarios")
+
+    def seleccionar_usuario(self, email: str) -> RespuestaAPI:
+        return self._solicitar(
+            "POST", "/v2/sesiones/seleccion", cuerpo={"email": email},
+        )
+
     def listar_reservas(self, token: str) -> RespuestaAPI:
         return self._solicitar("GET", "/v2/reservas", token=token)
 
