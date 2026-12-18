@@ -6,11 +6,16 @@ from adaptadores.repositorios import RepositorioMemoria, RepositorioSQLite
 from dominio.modelo import Bloqueo, Franja, Reserva
 
 
-@pytest.fixture(params=["memoria", "sqlite"])
+@pytest.fixture(params=["memoria", "sqlite", "postgresql"])
 def repositorio(request, tmp_path):
     if request.param == "memoria":
         return RepositorioMemoria()
-    return RepositorioSQLite(tmp_path / "reservas.sqlite")
+    if request.param == "sqlite":
+        return RepositorioSQLite(tmp_path / "reservas.sqlite")
+    base = request.getfixturevalue("base")
+    from adaptadores.postgres import RepositorioPostgreSQL
+
+    return RepositorioPostgreSQL(base)
 
 
 @pytest.fixture

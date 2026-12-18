@@ -2,7 +2,6 @@
 
 from dataclasses import replace
 from datetime import datetime
-from sqlite3 import IntegrityError
 
 import pytest
 
@@ -108,12 +107,9 @@ def test_id_repetido_revierte_lote_completo(
     nueva = crear_reserva("nueva", recurso="Sur-sala")
     duplicada = crear_reserva(original.id, franja=crear_franja(19))
     lote = [nueva, duplicada] if id_existente else [original, duplicada]
-    # Memoria detecta el ID en la aplicación y SQLite al insertar la clave primaria.
-    with pytest.raises(
-        (ValueError, IntegrityError),
-        match="Identificador de reserva repetido|UNIQUE constraint failed: reservas.id",
-    ):
-        repositorio.confirmar(lote)
+    for operacion in (repositorio.validar, repositorio.confirmar):
+        with pytest.raises(ValueError, match="Identificador de reserva repetido"):
+            operacion(lote)
     assert repositorio.obtener(original.id) == (original if id_existente else None)
     assert repositorio.obtener(nueva.id) is None
     assert repositorio.disponible(duplicada.ocupados, duplicada.franja)
