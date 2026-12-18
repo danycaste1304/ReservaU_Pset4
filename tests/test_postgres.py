@@ -11,14 +11,12 @@ from fastapi.testclient import TestClient
 
 if not os.getenv("CI"):
     pytest.importorskip("psycopg")
-from psycopg.conninfo import conninfo_to_dict
 
 from adaptadores.bootstrap import construir_servicio
 from adaptadores.http import crear_app
 from adaptadores.infraestructura import ErrorClaveReutilizada
 from adaptadores.postgres import (
     AlmacenIdempotenciaPostgreSQL,
-    BasePostgreSQL,
     RegistroUsuariosPostgreSQL,
     RepositorioPostgreSQL,
 )
@@ -35,33 +33,6 @@ def test_entorno_desplegado_usa_reloj_real(base, monkeypatch):
     antes = reloj.ahora()
     time.sleep(0.02)
     assert reloj.ahora() > antes
-
-
-@pytest.fixture
-def base():
-    url = os.getenv("TEST_DATABASE_URL") or (os.getenv("DATABASE_URL") if os.getenv("CI") else None)
-    if not url:
-        if os.getenv("CI"):
-            pytest.fail("CI requiere TEST_DATABASE_URL o DATABASE_URL de pruebas")
-        pytest.skip("Configura TEST_DATABASE_URL para probar PostgreSQL")
-    nombre = conninfo_to_dict(url).get("dbname", "")
-    if not any(palabra in nombre.lower() for palabra in ("test", "prueba")):
-        pytest.fail("La base PostgreSQL debe tener 'test' o 'prueba' en su nombre")
-    base = BasePostgreSQL(url)  # crea las tablas si todavía no existen
-    _limpiar_tablas(base)
-    yield base
-    _limpiar_tablas(base)
-
-
-def _limpiar_tablas(base):
-    """Deja vacías todas las tablas de prueba para aislar cada prueba.
-
-    Así las pruebas son deterministas aunque se reutilice la misma base
-    de pruebas en local o en CI. Solo se llama desde el fixture base,
-    después de validar que el nombre de la base es de pruebas.
-    """
-    with base.conectar() as c:
-        c.execute("TRUNCATE sesiones, usuarios, reservas, bloqueos, idempotencia, cobros")
 
 
 def test_fallo_al_recuperar_conserva_clave_y_cuerpo(base):
