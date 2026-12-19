@@ -5,7 +5,12 @@ from urllib.error import HTTPError, URLError
 
 import pytest
 
-from web.cliente import ClienteReservaU, RespuestaAPI, generar_clave_idempotencia
+from web.cliente import (
+    _TIMEOUT_POR_DEFECTO,
+    ClienteReservaU,
+    RespuestaAPI,
+    generar_clave_idempotencia,
+)
 
 
 BASE = "https://api.example.org"
@@ -65,7 +70,7 @@ def test_credenciales_sin_autorizacion_previa(
         f"{BASE}/v2/{ruta}",
         JSON,
         {"email": "ana@example.org", "clave": "prueba"},
-        30,
+        _TIMEOUT_POR_DEFECTO,
     )
     assert respuesta == RespuestaAPI(True, estado, datos)
 
@@ -83,7 +88,7 @@ def test_obtener_codifica_identificador_como_un_segmento(cliente, transporte):
         f"{BASE}/v2/reservas/r%2F1%20%3F%23",
         {"Accept": "application/json", "Authorization": "token"},
         None,
-        30,
+        _TIMEOUT_POR_DEFECTO,
     )
 
 
@@ -96,7 +101,11 @@ def test_cancelacion_regular_y_administrativa(
     transporte.return_value = (204, None)
     respuesta = cliente.cancelar_reserva("token", "r/1", administrativo=administrativo)
     transporte.assert_called_once_with(
-        "POST", f"{BASE}/v2/reservas/r%2F1/cancelacion", AUTORIZADO, cuerpo, 30
+        "POST",
+        f"{BASE}/v2/reservas/r%2F1/cancelacion",
+        AUTORIZADO,
+        cuerpo,
+        _TIMEOUT_POR_DEFECTO,
     )
     assert respuesta == RespuestaAPI(True, 204)
 
@@ -132,7 +141,7 @@ def test_reserva_solo_envia_opciones_presentes(
             "duracion_min": 60,
             **esperadas,
         },
-        30,
+        _TIMEOUT_POR_DEFECTO,
     )
 
 
@@ -159,7 +168,7 @@ def test_reintento_de_pago_conserva_clave_y_cuerpo(cliente, transporte):
         f"{BASE}/v2/pagos",
         {**AUTORIZADO, "Idempotency-Key": "pago-1"},
         {"idReserva": "r1", "monto": "5.00"},
-        30,
+        _TIMEOUT_POR_DEFECTO,
     )
 
 
