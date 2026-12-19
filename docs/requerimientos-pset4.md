@@ -22,6 +22,12 @@ Todo cambio en `dev` y `main` debe entrar por un pull request con al menos una a
 
 **Verificación:** un push directo a cada rama es rechazado, y todos los commits de `dev` y `main` posteriores al inicial pertenecen a un pull request fusionado.
 
+### RNF-32: misma versión de Python en desarrollo, pruebas y despliegue
+
+La API y la aplicación web deben ejecutarse con Python 3.12 en todos los entornos: en la máquina de cada integrante, en el pipeline de GitHub Actions y en los servicios desplegados. En local, el entorno virtual se crea con `python3.12 -m venv`. En CI, el job `calidad` fija la versión con `setup-python` en `3.12`. Cuando se definan las imágenes de contenedor de la API y de la web, deben partir de una imagen base de Python 3.12. Ningún entorno debe usar otra versión menor de Python.
+
+**Verificación:** `python --version` informa `3.12.x` en el entorno virtual local, en el job `calidad` y, cuando existan, dentro de las imágenes de contenedor construidas; la configuración de `setup-python` del job `calidad` indica `3.12`.
+
 ### RNF-33 aislamiento de entornos y cero reservas ficticias en producción
 
 Los entornos `dev` y `prod` deben utilizar bases de datos PostgreSQL independientes, alojadas en cuentas distintas de Render y configuradas con valores distintos de `DATABASE_URL` y `ENTORNO`. Ninguna prueba manual, prueba automatizada ni script de arranque puede insertar reservas ficticias en producción; la inicialización de `prod` solo puede cargar el catálogo de espacios y la cuenta administrativa definida mediante `ADMIN_EMAIL` y `ADMIN_CLAVE`.
@@ -40,6 +46,12 @@ El sistema debe permitir que producción vuelva a una versión anterior, identif
 
 **Verificación:** el tiempo entre el inicio de `rollback.yml` y el final correcto del job `humo` es menor a 10 minutos, y `/health` devuelve el SHA solicitado.
 
+### RNF-36: versión desplegada identificable
+
+La API debe informar en `GET /health` el SHA del commit con el que se construyó la imagen en ejecución, recibido como argumento de construcción de Docker en la variable `BUILD_SHA`, junto con `estado` y `entorno`. Durante un incidente, debe ser posible saber qué commit está desplegado en `dev` o en `prod` consultando ese endpoint, sin revisar el servidor.
+
+**Verificación:** en `dev` y en `prod`, la respuesta de `GET /health` contiene un campo `sha` igual al SHA del commit con el que se construyó la imagen actualmente desplegada (también tras un rollback), y el job `humo` falla si no coinciden.
+
 ## Requerimientos funcionales de la aplicación web
 
 Continúan la numeración del PSet 3 a partir de RF-48.
@@ -47,6 +59,8 @@ Continúan la numeración del PSet 3 a partir de RF-48.
 ### RF-48: operación de casos de uso desde el navegador
 
 El sistema debe ofrecer una aplicación web construida con Streamlit que permita a estudiantes, capitanes y administradores ejecutar cada caso de uso interactivo del PSet 3 desde el navegador, seleccionando el usuario activo en la barra lateral sin autenticación.
+
+**Nota de alcance:** la selección sin login es una simplificación solicitada para este PSet. En un sistema real se exigiría iniciar sesión antes de reservar o realizar acciones administrativas, como establecen RNF-07 y RNF-08 del PSet 3.
 
 ### RF-49: separación entre interfaz web y cliente HTTP
 

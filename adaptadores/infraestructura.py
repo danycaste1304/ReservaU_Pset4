@@ -1,6 +1,6 @@
-from collections import deque
 import secrets
-from datetime import timedelta
+from collections import deque
+from datetime import datetime, timedelta, timezone
 from threading import RLock
 
 from dominio.modelo import Garantia
@@ -19,6 +19,13 @@ class RelojSimulado:
 
     def fijar(self, momento):
         self._ahora = momento
+
+
+class RelojSistema:
+    """Hora continental de Ecuador para la API desplegada."""
+
+    def ahora(self):
+        return datetime.now(timezone(timedelta(hours=-5))).replace(tzinfo=None)
 
 
 class ColaMemoria:
@@ -190,6 +197,11 @@ class RegistroUsuarios:
                 raise ValueError("El correo ya está registrado")
             self._usuarios[usuario.email] = usuario
 
+    def listar_publicos(self):
+        with self._lock:
+            return tuple({"email": u.email, "rol": u.rol, "equipo": u.equipo}
+                         for u in self._usuarios.values())
+
     def obtener(self, email):
         with self._lock:
             return self._usuarios.get(email)
@@ -199,6 +211,14 @@ class RegistroUsuarios:
             usuario = self._usuarios.get(email)
             if usuario is None or not usuario.verificar(clave):
                 raise ValueError("Credenciales inválidas")
+            token = secrets.token_urlsafe(32)
+            self._sesiones[token] = email
+            return token
+
+    def seleccionar(self, email):
+        with self._lock:
+            if email not in self._usuarios:
+                raise ValueError("Usuario no encontrado")
             token = secrets.token_urlsafe(32)
             self._sesiones[token] = email
             return token
@@ -214,14 +234,38 @@ class AlmacenIdempotencia:
         self._datos = {}
         self._lock = RLock()
 
-    def ejecutar(self, ruta, clave, cuerpo, accion):
+    def ejecutar(self, ruta, clave, cuerpo, accion, recuperar=None):
         with self._lock:
             llave = ruta, clave
             anterior = self._datos.get(llave)
             if anterior:
                 if anterior[0] != cuerpo:
                     raise ErrorClaveReutilizada("La clave ya existe con otro cuerpo")
-                return anterior[1]
-            respuesta = accion()
+                if anterior[1] is not None:
+                    return anterior[1]
+                # Clave pendiente: la acción pudo confirmarse sin guardar respuesta.
+                try:
+                    respuesta = recuperar() if recuperar else None
+                    if respuesta is None:
+                        respuesta = accion()
+                except RespuestaPerdida:
+                    raise
+                except Exception:
+                    del self._datos[llave]
+                    raise
+                self._datos[llave] = (cuerpo, respuesta)
+                return respuesta
+            # Como en PostgreSQL, la clave queda pendiente antes de ejecutar la
+            # acción. Si la respuesta se pierde, el reintento puede recuperarla.
+            self._datos[llave] = (cuerpo, None)
+            try:
+                respuesta = recuperar() if recuperar else None
+                if respuesta is None:
+                    respuesta = accion()
+            except RespuestaPerdida:
+                raise
+            except Exception:
+                del self._datos[llave]
+                raise
             self._datos[llave] = (cuerpo, respuesta)
             return respuesta

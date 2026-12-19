@@ -1,7 +1,7 @@
 """Cliente HTTP de la aplicación web de ReservaU.
 
-Consume únicamente endpoints bajo /v2/ usando API_URL y no importa nada de
-dominio/, casos_de_uso/ ni adaptadores/.
+Consume endpoints bajo /v2/ y GET /health (para mostrar ambiente y versión)
+usando API_URL, sin importar nada de dominio/, casos_de_uso/ ni adaptadores/.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import json
 import os
 from typing import Any, Callable, Sequence
 import urllib.error
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 import urllib.request
 from uuid import uuid4
 
@@ -21,13 +21,27 @@ TransporteHTTP = Callable[
     tuple[int, Any],
 ]
 
+_TIMEOUT_POR_DEFECTO = 60.0
+
 _MENSAJES_POR_ESTADO = {
     403: "No tienes permisos para realizar esta acción.",
     404: "El recurso o la ruta solicitada no existe en la API.",
     409: "La solicitud fue rechazada por un conflicto o dato inválido.",
     422: "La clave de idempotencia ya se usó con datos diferentes o la solicitud no es válida.",
-    503: "El servicio no está disponible temporalmente. Intenta de nuevo en unos segundos.",
+    502: "La API todavía está iniciando o no está lista. Espera unos segundos e intenta de nuevo.",
+    503: "El servicio no está disponible temporalmente. Si estuvo inactivo, puede estar despertando; intenta de nuevo en unos segundos.",
+    504: "La API tardó demasiado en responder (posible arranque en frío). Espera unos segundos e intenta de nuevo.",
 }
+
+_MENSAJE_TIMEOUT = (
+    "No se pudo conectar a tiempo con la API de ReservaU. "
+    "Si está alojada en un plan gratuito (como Render), puede estar despertando tras inactividad; "
+    "espera unos segundos e intenta de nuevo."
+)
+_MENSAJE_SIN_CONEXION = (
+    "No se pudo conectar con la API de ReservaU. "
+    "Verifica que el servicio esté activo e intenta de nuevo en unos segundos."
+)
 
 
 @dataclass(frozen=True)
@@ -64,6 +78,13 @@ def _mensaje_error(estado: int, datos: Any = None) -> str:
     )
 
 
+def _es_timeout(exc: BaseException) -> bool:
+    return isinstance(exc, TimeoutError) or (
+        isinstance(exc, urllib.error.URLError)
+        and isinstance(exc.reason, TimeoutError)
+    )
+
+
 def _transporte_urllib(
     metodo: str,
     url: str,
@@ -91,12 +112,12 @@ def _transporte_urllib(
 
 
 class ClienteReservaU:
-    """Cliente HTTP desacoplado para operar ReservaU exclusivamente vía /v2/."""
+    """Cliente HTTP desacoplado para operar ReservaU vía /v2/ y consultar /health."""
 
     def __init__(
         self,
         base_url: str,
-        timeout: float = 30.0,
+        timeout: float = _TIMEOUT_POR_DEFECTO,
         transporte: TransporteHTTP | None = None,
     ) -> None:
         limpia = (base_url or "").strip().rstrip("/")
@@ -111,7 +132,7 @@ class ClienteReservaU:
     @classmethod
     def desde_entorno(
         cls,
-        timeout: float = 30.0,
+        timeout: float = _TIMEOUT_POR_DEFECTO,
         transporte: TransporteHTTP | None = None,
     ) -> ClienteReservaU:
         return cls(
@@ -120,7 +141,7 @@ class ClienteReservaU:
             transporte=transporte,
         )
 
-    def _solicitar(
+    def _ejecutar(
         self,
         metodo: str,
         ruta: str,
@@ -128,9 +149,6 @@ class ClienteReservaU:
         token: str | None = None,
         clave_idempotencia: str | None = None,
     ) -> RespuestaAPI:
-        if not ruta.startswith("/v2/"):
-            raise ValueError("La aplicación web solo puede consumir endpoints de /v2/.")
-
         cabeceras = {"Accept": "application/json"}
         if cuerpo is not None:
             cabeceras["Content-Type"] = "application/json"
@@ -144,12 +162,13 @@ class ClienteReservaU:
             estado, datos = self._transporte(
                 metodo, url, cabeceras, cuerpo, self.timeout
             )
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            mensaje = _MENSAJE_TIMEOUT if _es_timeout(exc) else _MENSAJE_SIN_CONEXION
             return RespuestaAPI(
                 ok=False,
                 estado=503,
                 datos=None,
-                error="No se pudo conectar con la API de ReservaU. Intenta de nuevo en unos segundos.",
+                error=mensaje,
             )
 
         if 200 <= estado < 300:
@@ -161,12 +180,38 @@ class ClienteReservaU:
             error=_mensaje_error(estado, datos),
         )
 
-    def registrar_usuario(self, email: str, clave: str) -> RespuestaAPI:
-        return self._solicitar(
-            "POST",
-            "/v2/usuarios",
-            cuerpo={"email": email, "clave": clave},
+    def _solicitar(
+        self,
+        metodo: str,
+        ruta: str,
+        cuerpo: dict[str, Any] | None = None,
+        token: str | None = None,
+        clave_idempotencia: str | None = None,
+    ) -> RespuestaAPI:
+        if not ruta.startswith("/v2/"):
+            raise ValueError("La aplicación web solo puede consumir endpoints de /v2/.")
+        return self._ejecutar(
+            metodo,
+            ruta,
+            cuerpo=cuerpo,
+            token=token,
+            clave_idempotencia=clave_idempotencia,
         )
+
+    def consultar_salud(self) -> RespuestaAPI:
+        """Consulta GET /health para mostrar ambiente y versión desplegada."""
+        return self._ejecutar("GET", "/health")
+
+    def registrar_usuario(
+        self,
+        email: str,
+        clave: str,
+        equipo: str | None = None,
+    ) -> RespuestaAPI:
+        cuerpo: dict[str, Any] = {"email": email, "clave": clave}
+        if equipo:
+            cuerpo["equipo"] = equipo
+        return self._solicitar("POST", "/v2/usuarios", cuerpo=cuerpo)
 
     def iniciar_sesion(self, email: str, clave: str) -> RespuestaAPI:
         return self._solicitar(
@@ -174,6 +219,29 @@ class ClienteReservaU:
             "/v2/sesiones",
             cuerpo={"email": email, "clave": clave},
         )
+
+    def listar_usuarios(self) -> RespuestaAPI:
+        return self._solicitar("GET", "/v2/usuarios")
+
+    def seleccionar_usuario(self, email: str) -> RespuestaAPI:
+        return self._solicitar(
+            "POST",
+            "/v2/sesiones/seleccion",
+            cuerpo={"email": email},
+        )
+
+    def listar_espacios(self, token: str) -> RespuestaAPI:
+        return self._solicitar("GET", "/v2/espacios", token=token)
+
+    def consultar_disponibilidad(
+        self,
+        token: str,
+        nodo_id: str,
+        inicio: str,
+        fin: str,
+    ) -> RespuestaAPI:
+        consulta = urlencode({"nodo_id": nodo_id, "inicio": inicio, "fin": fin})
+        return self._solicitar("GET", f"/v2/disponibilidad?{consulta}", token=token)
 
     def listar_reservas(self, token: str) -> RespuestaAPI:
         return self._solicitar("GET", "/v2/reservas", token=token)
@@ -239,3 +307,140 @@ class ClienteReservaU:
             token=token,
             clave_idempotencia=clave_idempotencia,
         )
+
+    def unirse_lista_espera(
+        self,
+        token: str,
+        recurso: str,
+        inicio: str,
+        fin: str,
+    ) -> RespuestaAPI:
+        return self._solicitar(
+            "POST",
+            "/v2/lista-espera",
+            cuerpo={"recurso": recurso, "inicio": inicio, "fin": fin},
+            token=token,
+        )
+
+    def listar_ofertas(self, token: str) -> RespuestaAPI:
+        return self._solicitar("GET", "/v2/ofertas", token=token)
+
+    def aceptar_oferta(
+        self,
+        token: str,
+        id_oferta: str,
+        clave_idempotencia: str,
+    ) -> RespuestaAPI:
+        ruta = f"/v2/ofertas/{quote(id_oferta, safe='')}/aceptar"
+        return self._solicitar(
+            "POST",
+            ruta,
+            token=token,
+            clave_idempotencia=clave_idempotencia,
+        )
+
+    def crear_reserva_recurrente(
+        self,
+        token: str,
+        recurso: str,
+        inicio: str,
+        fin: str,
+        semanas: int,
+        clave_idempotencia: str,
+        equipos: Sequence[str] = (),
+        notas: str = "",
+    ) -> RespuestaAPI:
+        cuerpo: dict[str, Any] = {
+            "recurso": recurso,
+            "inicio": inicio,
+            "fin": fin,
+            "semanas": semanas,
+            "notas": notas,
+        }
+        if equipos:
+            cuerpo["equipos"] = list(equipos)
+        return self._solicitar(
+            "POST",
+            "/v2/reservas-recurrentes",
+            cuerpo=cuerpo,
+            token=token,
+            clave_idempotencia=clave_idempotencia,
+        )
+
+    def listar_reservas_admin(
+        self,
+        token: str,
+        sede: str | None = None,
+        inicio: str | None = None,
+        fin: str | None = None,
+    ) -> RespuestaAPI:
+        params: dict[str, str] = {}
+        if sede:
+            params["sede"] = sede
+        if inicio:
+            params["inicio"] = inicio
+        if fin:
+            params["fin"] = fin
+        ruta = "/v2/admin/reservas"
+        if params:
+            ruta = f"{ruta}?{urlencode(params)}"
+        return self._solicitar("GET", ruta, token=token)
+
+    def crear_bloqueo(
+        self,
+        token: str,
+        recursos: Sequence[str],
+        franjas: Sequence[dict[str, str]],
+        motivo: str,
+        equipo_montaje: Sequence[str] = (),
+    ) -> RespuestaAPI:
+        cuerpo: dict[str, Any] = {
+            "recursos": list(recursos),
+            "franjas": list(franjas),
+            "motivo": motivo,
+            "equipo_montaje": list(equipo_montaje),
+        }
+        return self._solicitar("POST", "/v2/bloqueos", cuerpo=cuerpo, token=token)
+
+    def gestionar_recurso(
+        self,
+        token: str,
+        recurso_id: str,
+        habilitado: bool | None = None,
+        horario: dict[str, str] | None = None,
+    ) -> RespuestaAPI:
+        cuerpo: dict[str, Any] = {}
+        if habilitado is not None:
+            cuerpo["habilitado"] = habilitado
+        if horario is not None:
+            cuerpo["horario"] = horario
+        ruta = f"/v2/recursos/{quote(recurso_id, safe='')}"
+        return self._solicitar("PATCH", ruta, cuerpo=cuerpo, token=token)
+
+    def asignar_prioridad(
+        self,
+        token: str,
+        email: str,
+        equipo: str,
+    ) -> RespuestaAPI:
+        return self._solicitar(
+            "POST",
+            "/v2/prioridades",
+            cuerpo={"email": email, "equipo": equipo},
+            token=token,
+        )
+
+    def obtener_reporte_ocupacion(
+        self,
+        token: str,
+        sede: str,
+        inicio: str,
+        fin: str,
+    ) -> RespuestaAPI:
+        consulta = urlencode({"sede": sede, "inicio": inicio, "fin": fin})
+        return self._solicitar(
+            "GET", f"/v2/reportes/ocupacion?{consulta}", token=token
+        )
+
+    def listar_auditoria(self, token: str) -> RespuestaAPI:
+        return self._solicitar("GET", "/v2/auditoria", token=token)

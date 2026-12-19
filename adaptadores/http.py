@@ -1,8 +1,10 @@
-from datetime import datetime
-from decimal import InvalidOperation
 import hashlib
 import json
 import os
+from dataclasses import replace
+from datetime import datetime
+from decimal import InvalidOperation
+from threading import local
 from typing import Optional
 
 from fastapi import Body, FastAPI, Header, Request
@@ -19,9 +21,69 @@ from adaptadores.infraestructura import (
 from dominio.modelo import CanchaPrincipal, Dinero, Franja, Recurso
 
 
+class _RepositorioConSerieIdempotente:
+    """Marca la serie creada por una reserva recurrente con la Idempotency-Key.
+
+    La serie se deriva de la ruta, el token y la clave, así que un reintento
+    puede encontrar las reservas ya persistidas aunque la respuesta no se haya
+    guardado en el almacén de idempotencia. Sin clave, la serie sigue siendo
+    aleatoria como en el caso de uso.
+    """
+
+    def __init__(self, repo):
+        self._repo = repo
+        self._local = local()
+
+    def __getattr__(self, nombre):
+        return getattr(self._repo, nombre)
+
+    def confirmar(self, reservas):
+        serie = getattr(self._local, "serie", None)
+        if serie and reservas and all(r.serie for r in reservas):
+            # Se registra la serie aleatoria del caso de uso para que el aviso
+            # al usuario use la misma serie determinista que queda guardada.
+            self._local.original = reservas[0].serie
+            reservas = [replace(r, serie=serie) for r in reservas]
+        return self._repo.confirmar(reservas)
+
+
+class _AvisosConSerieIdempotente:
+    """Publica el aviso de una serie recurrente con la serie guardada en el repositorio."""
+
+    def __init__(self, avisos, repo):
+        self._avisos = avisos
+        self._repo = repo
+
+    def __getattr__(self, nombre):
+        return getattr(self._avisos, nombre)
+
+    def publicar(self, tipo, datos):
+        local_serie = getattr(self._repo, "_local", None)
+        serie = getattr(local_serie, "serie", None)
+        original = getattr(local_serie, "original", None)
+        if serie and original and tipo == "aviso":
+            prefijo = f"Serie {original} confirmada:"
+            if str(datos.get("texto", "")).startswith(prefijo):
+                datos = {**datos, "texto": datos["texto"].replace(
+                    f"Serie {original} ", f"Serie {serie} ", 1)}
+        return self._avisos.publicar(tipo, datos)
+
+
+def _serie_idempotente(ruta, authorization, idempotency_key):
+    datos = f"{ruta}:{authorization}:{idempotency_key}"
+    return hashlib.sha256(datos.encode()).hexdigest()[:8]
+
+
 def crear_app(servicio, idempotencia=None):
     if idempotencia is None:
-        idempotencia = AlmacenIdempotencia()
+        idempotencia = getattr(servicio, "idempotencia", None) or AlmacenIdempotencia()
+    repo = getattr(servicio, "repo", None)
+    if repo is not None and not isinstance(repo, _RepositorioConSerieIdempotente):
+        servicio.repo = _RepositorioConSerieIdempotente(repo)
+    avisos = getattr(servicio, "avisos", None)
+    if (avisos is not None and isinstance(getattr(servicio, "repo", None), _RepositorioConSerieIdempotente)
+            and not isinstance(avisos, _AvisosConSerieIdempotente)):
+        servicio.avisos = _AvisosConSerieIdempotente(avisos, servicio.repo)
 
     app = FastAPI(title="ReservaU")
     entorno = os.getenv("ENTORNO") or "local"
@@ -108,16 +170,13 @@ def crear_app(servicio, idempotencia=None):
                 raise ValueError("v2 requiere Idempotency-Key")
 
             texto = json.dumps(cuerpo, sort_keys=True)
+            identificador = None
+            if idempotency_key:
+                datos_clave = f"{ruta}:{authorization}:{idempotency_key}"
+                identificador = hashlib.sha256(datos_clave.encode()).hexdigest()[:12]
 
             def accion():
                 franja = franja_del_cuerpo(cuerpo, version)
-                identificador = None
-                if idempotency_key:
-                    datos_clave = f"{ruta}:{authorization}:{idempotency_key}"
-                    identificador = hashlib.sha256(
-                        datos_clave.encode()
-                    ).hexdigest()[:12]
-
                 reserva = servicio.reservar(
                     authorization,
                     cuerpo["recurso"],
@@ -131,11 +190,23 @@ def crear_app(servicio, idempotencia=None):
                 return 201, presentar(reserva, version)
 
             if idempotency_key:
+                def recuperar():
+                    reserva = servicio.repo.obtener(identificador)
+                    if reserva is None:
+                        return None
+                    if (reserva.estudiante != servicio._usuario(authorization).email or
+                            reserva.recurso != cuerpo["recurso"] or
+                            reserva.franja != franja_del_cuerpo(cuerpo, version)):
+                        return None
+                    original = replace(reserva, estado="ACTIVA", cerrada_en=None)
+                    return 201, presentar(original, version)
+
                 estado, datos = idempotencia.ejecutar(
                     ruta + ":" + authorization,
                     idempotency_key,
                     texto,
                     accion,
+                    recuperar,
                 )
             else:
                 estado, datos = accion()
@@ -234,21 +305,17 @@ def crear_app(servicio, idempotencia=None):
         except (ValueError, KeyError, TypeError) as exc:
             return JSONResponse(status_code=409, content={"error": str(exc)})
 
+    @app.post("/v2/sesiones/seleccion")
+    def seleccionar_usuario_v2(cuerpo: dict):
+        """Acceso de demostración: el PSet selecciona un usuario sin contraseña."""
+        try:
+            return {"token": servicio.usuarios.seleccionar(cuerpo["email"])}
+        except (ValueError, KeyError, TypeError) as exc:
+            return JSONResponse(status_code=409, content={"error": str(exc)})
+
     @app.get("/v2/usuarios")
     def listar_usuarios_v2():
-        registro = servicio.usuarios
-        lock = getattr(registro, "_lock", None)
-        if lock is not None:
-            with lock:
-                valores = list(registro._usuarios.values())
-        else:
-            valores = list(registro._usuarios.values())
-        return {
-            "usuarios": [
-                {"email": u.email, "rol": u.rol, "equipo": u.equipo}
-                for u in valores
-            ]
-        }
+        return {"usuarios": servicio.usuarios.listar_publicos()}
 
     @app.get("/v2/espacios")
     def listar_espacios_v2(authorization: Optional[str] = Header(default=None)):
@@ -346,20 +413,18 @@ def crear_app(servicio, idempotencia=None):
             servicio._usuario(authorization)
             ruta_clave = f"/v2/ofertas/aceptar:{authorization}"
             texto = json.dumps({"oferta_id": identificador}, sort_keys=True)
+            id_fijo = None
+            if idempotency_key:
+                datos_clave = (
+                    f"/v2/ofertas/{identificador}/aceptar:"
+                    f"{authorization}:{idempotency_key}"
+                )
+                id_fijo = hashlib.sha256(datos_clave.encode()).hexdigest()[:12]
 
             def accion():
                 oferta = servicio.lista.obtener_oferta(identificador)
                 if not oferta:
                     raise ValueError("Oferta no encontrada")
-                id_fijo = None
-                if idempotency_key:
-                    datos_clave = (
-                        f"/v2/ofertas/{identificador}/aceptar:"
-                        f"{authorization}:{idempotency_key}"
-                    )
-                    id_fijo = hashlib.sha256(
-                        datos_clave.encode()
-                    ).hexdigest()[:12]
                 reserva = servicio.reservar(
                     authorization,
                     oferta.recurso,
@@ -370,11 +435,19 @@ def crear_app(servicio, idempotencia=None):
                 return 201, presentar(reserva, "v2")
 
             if idempotency_key:
+                def recuperar():
+                    reserva = servicio.repo.obtener(id_fijo)
+                    if reserva and reserva.estudiante == servicio._usuario(authorization).email:
+                        original = replace(reserva, estado="ACTIVA", cerrada_en=None)
+                        return 201, presentar(original, "v2")
+                    return None
+
                 estado, datos = idempotencia.ejecutar(
                     ruta_clave,
                     idempotency_key,
                     texto,
                     accion,
+                    recuperar,
                 )
             else:
                 estado, datos = accion()
@@ -397,28 +470,56 @@ def crear_app(servicio, idempotencia=None):
         try:
             servicio._usuario(authorization)
             texto = json.dumps(cuerpo, sort_keys=True)
+            ruta = "/v2/reservas-recurrentes"
+            serie = (_serie_idempotente(ruta, authorization, idempotency_key)
+                     if idempotency_key else None)
 
             def accion():
                 franja = Franja(
                     fecha_hora(cuerpo["inicio"]),
                     fecha_hora(cuerpo["fin"]),
                 )
-                reservas = servicio.reservar_recurrente(
-                    authorization,
-                    cuerpo["recurso"],
-                    franja,
-                    cuerpo["semanas"],
-                    cuerpo.get("equipos", ()),
-                    cuerpo.get("notas", ""),
-                )
+                repo = servicio.repo
+                if serie and isinstance(repo, _RepositorioConSerieIdempotente):
+                    repo._local.serie = serie
+                    repo._local.original = None
+                try:
+                    reservas = servicio.reservar_recurrente(
+                        authorization,
+                        cuerpo["recurso"],
+                        franja,
+                        cuerpo["semanas"],
+                        cuerpo.get("equipos", ()),
+                        cuerpo.get("notas", ""),
+                    )
+                finally:
+                    if isinstance(repo, _RepositorioConSerieIdempotente):
+                        repo._local.serie = None
+                        repo._local.original = None
+                if serie:
+                    # Los objetos devueltos conservan la serie aleatoria; se alinean
+                    # con la serie guardada antes de construir la respuesta.
+                    reservas = tuple(replace(r, serie=serie) for r in reservas)
                 return 201, {"reservas": [presentar(r, "v2") for r in reservas]}
 
             if idempotency_key:
+                def recuperar():
+                    email = servicio._usuario(authorization).email
+                    reservas = sorted(
+                        (r for r in servicio.repo.listar_estudiante(email) if r.serie == serie),
+                        key=lambda r: r.franja.inicio,
+                    )
+                    if not reservas:
+                        return None
+                    originales = [replace(r, estado="ACTIVA", cerrada_en=None) for r in reservas]
+                    return 201, {"reservas": [presentar(r, "v2") for r in originales]}
+
                 estado, datos = idempotencia.ejecutar(
-                    "/v2/reservas-recurrentes:" + authorization,
+                    ruta + ":" + authorization,
                     idempotency_key,
                     texto,
                     accion,
+                    recuperar,
                 )
             else:
                 estado, datos = accion()
