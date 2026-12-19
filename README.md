@@ -246,7 +246,7 @@ Para saber qué SHA usar, mira el historial de `main`; `/health` dice cuál est�
 
 - **Qué requerimiento lo define:** RF-23 del PSet 3 dice que el capitán cancela con al menos 24 horas. RNF-30 dice cómo debe entrar un cambio a `main`.
 - **Qué prueba lo detecta:** dos pruebas unitarias, `test_ventana_de_cancelacion` en [`test_cancelacion.py`](tests/unitarias/dominio/test_cancelacion.py) y `test_capitan_no_puede_cancelar_con_solo_dos_horas_sin_penalizacion` en [`test_reservas.py`](tests/unitarias/casos_de_uso/test_reservas.py). Son unitarias porque usan el reloj simulado.
-- **Qué impide que llegue a producción:** el check `calidad` falla, y la protección de `dev` y `main` no debe dejar fusionar sin ese check y sin una aprobación. Los checks obligatorios todavía no están activados (ver [Evidencias](#evidencias)).
+- **Qué impide que llegue a producción:** el check `calidad` falla, y la protección de `dev` y `main` no deja fusionar sin ese check y sin una aprobación (ver [Evidencias](#evidencias)).
 - **Dónde está la evidencia:** en el job `calidad` de cada PR. Para comprobarlo en una copia local, cambia `horas_cancelacion_capitan` de 24 a 2 en `dominio/modelo.py` y ejecuta `python -m pytest tests/unitarias -k "cancel"`. Lo hicimos en la [revisión del PR #23](https://github.com/danycaste1304/ReservaU_Pset4/pull/23#pullrequestreview-6420630268) y fallaron las dos.
 - **Cómo se recupera:** con [`rollback.yml`](#rollback) y el SHA anterior de `main`. El límite es de 10 minutos (RNF-35). El tiempo real se anota en [Evidencias](#evidencias).
 
@@ -271,12 +271,12 @@ Para saber qué SHA usar, mira el historial de `main`; `/health` dice cuál est�
 | Pipeline en rojo | [Ejecución del PR #23](https://github.com/danycaste1304/ReservaU_Pset4/actions/runs/50426081407): `calidad` falló por 8 pruebas del cliente HTTP |
 | Pipeline en verde | [Ejecución del mismo PR después de corregirlo](https://github.com/danycaste1304/ReservaU_Pset4/actions/runs/50426467186) |
 | Imágenes | [`ghcr.io/danycaste1304/reservau-api`](https://ghcr.io/danycaste1304/reservau-api) y [`ghcr.io/danycaste1304/reservau-web`](https://ghcr.io/danycaste1304/reservau-web) |
-| Checks obligatorios en `dev` y `main` | Pendiente: hay que activarlos en *Settings → Branches* |
-| Revisor obligatorio en `prod` | Pendiente: hay que activarlo en *Settings → Environments* |
+| Checks obligatorios en `dev` y `main` | Activados en *Settings → Branches*: `calidad` y `punta_a_punta` en `dev`; `origen`, `calidad` y `punta_a_punta` en `main`, con 1 aprobación y sin bypass |
+| Revisor obligatorio en `prod` | Activado en *Settings → Environments* para el ambiente `prod` (solo rama `main`) |
 | API y web de `dev` | [API](https://reservau-api-dev.onrender.com/health) y [web](https://reservau-web-dev.onrender.com). [Ejecución en la que pasaron `desplegar` y `humo`](https://github.com/danycaste1304/ReservaU_Pset4/actions/runs/50446385755) |
-| API y web de `prod` | Pendiente: faltan los servicios de Render |
-| Aprobación de producción | Pendiente |
-| Rollback y cuánto tardó | Pendiente |
+| API y web de `prod` | [API](https://reservau-api-prod.onrender.com/health) y [web](https://reservau-web-prod.onrender.com). [Ejecución en la que pasaron `desplegar` y `humo`](https://github.com/danycaste1304/ReservaU_Pset4/actions/runs/50445836052) |
+| Aprobación de producción | [Ejecución en `main` aprobada en *Deployment protection rules*](https://github.com/danycaste1304/ReservaU_Pset4/actions/runs/50445836052) |
+| Rollback y cuánto tardó | [Ejecución del rollback](https://github.com/danycaste1304/ReservaU_Pset4/actions/runs/50454577243) al commit `3a05000`: tardó 2 min 12 s (límite de 10 min, RNF-35) |
 
 ## Contribuciones
 
