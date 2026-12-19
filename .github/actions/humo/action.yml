@@ -1,0 +1,63 @@
+name: Humo
+description: Espera a que la API muestre el SHA esperado y revisa que la web responda. No crea datos.
+
+inputs:
+  url-api:
+    description: URL pública de la API
+    required: true
+  url-web:
+    description: URL pública de la web
+    required: true
+  sha:
+    description: SHA que debe devolver /health
+    required: true
+  entorno:
+    description: Ambiente que debe devolver /health (dev o prod)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Esperar a que la API muestre el SHA
+      shell: bash
+      env:
+        URL_API: ${{ inputs.url-api }}
+        SHA: ${{ inputs.sha }}
+        ENTORNO: ${{ inputs.entorno }}
+      run: |
+        if [ -z "$URL_API" ]; then
+          echo "::error::Falta la variable URL_API en el ambiente."
+          exit 1
+        fi
+        URL_API="${URL_API%/}"
+        until respuesta=$(curl -fsS "$URL_API/health") &&
+              [ "$(echo "$respuesta" | jq -r .sha)" = "$SHA" ]; do
+          echo "Todavía no está la versión $SHA. Respuesta: ${respuesta:-sin respuesta}"
+          sleep 10
+        done
+        echo "Respuesta: $respuesta"
+        estado=$(echo "$respuesta" | jq -r .estado)
+        if [ "$estado" != "ok" ]; then
+          echo "::error::/health dice estado '$estado' y se esperaba 'ok'."
+          exit 1
+        fi
+        entorno=$(echo "$respuesta" | jq -r .entorno)
+        if [ "$entorno" != "$ENTORNO" ]; then
+          echo "::error::/health dice entorno '$entorno' y se esperaba '$ENTORNO'."
+          exit 1
+        fi
+    - name: Revisar que la web responda
+      shell: bash
+      env:
+        URL_WEB: ${{ inputs.url-web }}
+      run: |
+        if [ -z "$URL_WEB" ]; then
+          echo "::error::Falta la variable URL_WEB en el ambiente."
+          exit 1
+        fi
+        until codigo=$(curl -sS -o /dev/null -w '%{http_code}' "${URL_WEB%/}/") &&
+              [ "$codigo" = "200" ]; do
+          echo "La web todavía no responde 200. Código: ${codigo:-sin respuesta}"
+          sleep 10
+        done
+        echo "La web respondió 200."
