@@ -181,6 +181,7 @@ try {
 ```
 
 Las pruebas verifican `/health` antes de crear datos, usan HTTP contra la API local y comprueban la salud de Streamlit. El job `punta_a_punta` falla si pytest no encuentra pruebas E2E. El job `calidad` excluye esas pruebas y exige una cobertura conjunta mínima del 80 % para `dominio/` y `casos_de_uso/`.
+
 ### Configuración de los ambientes
 
 Cada ambiente de GitHub (`dev` y `prod`) necesita:
