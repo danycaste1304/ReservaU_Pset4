@@ -12,7 +12,7 @@ Partimos de la [implementación del PSet 3 de Daniela Castellanos](https://githu
 - **La simulación usa un reloj controlable.** Las reglas que dependen del tiempo se pueden probar sin esperar; en los entornos desplegados se usa el reloj del sistema.
 - **Hay 17 escenarios con verificaciones** en `simulacion.py`, que sirven de punto de partida para las pruebas automatizadas.
 
-El código se trasladó a la raíz del repositorio. Al trasladarlo, el único cambio fue en `adaptadores/repositorios.py`: el repositorio SQLite ahora cierra sus conexiones, porque en Windows las conexiones abiertas impedían terminar la simulación. FastAPI y PostgreSQL se agregaron sin tocar `dominio/` ni `casos_de_uso/`. Después, esas carpetas solo cambiaron para corregir el feedback del PSet 3 con TDD ([PR #20](https://github.com/danycaste1304/ReservaU_Pset4/pull/20)).
+El código se trasladó a la raíz del repositorio. Al trasladarlo, el único cambio fue en `adaptadores/repositorios.py`: el repositorio SQLite ahora cierra sus conexiones, porque en Windows las conexiones abiertas impedían terminar la simulación. FastAPI y PostgreSQL se agregaron sin tocar `dominio/` ni `casos_de_uso/`. Después, esas carpetas solo cambiaron para corregir el feedback del PSet 3 con TDD ([PR #20](https://github.com/danycaste1304/ReservaU_Pset4/pull/20) y [corrección de observadores](#tdd-y-observadores-del-calendario)).
 
 ## Estructura
 
@@ -249,7 +249,7 @@ Un PR no publica imágenes porque su código todavía no está aprobado y puede 
 
 El [primer ejercicio de TDD](https://github.com/danycaste1304/ReservaU_Pset4/pull/20) delegó la selección de mitades al recurso. En el [segundo ejercicio](https://github.com/danycaste1304/ReservaU_Pset4/issues/27), el calendario que confirmaba la reserva no recibía el evento de ocupación. El servicio creaba otro calendario solo para notificar.
 
-Para reproducir el cambio, ejecuta `python -m pytest tests/test_observadores_calendario.py -v` en cada revisión.
+Para reproducir el cambio, ejecuta `python -m pytest tests/test_observadores_calendario.py -v` en cada revisión. Se reprodujeron ambas ejecuciones con Python 3.12.16 en copias aisladas de los commits indicados.
 
 - [Rojo, 0a03ece](https://github.com/danycaste1304/ReservaU_Pset4/commit/0a03ece16829a8d640faee2d37a49037f304d0cb). Pasaron cuatro pruebas y falló una. El observador del calendario que confirmó la reserva recibió una lista vacía de eventos.
 - [Verde, 7256418](https://github.com/danycaste1304/ReservaU_Pset4/commit/72564189877d5f49491a7c7daf5240ed24fcf6c2). Pasaron las mismas cinco pruebas. Cada escritura conserva sus calendarios durante la operación y el servicio notifica después de que el repositorio confirma el cambio.
@@ -261,10 +261,10 @@ Las rutas son relativas a `tests/`. Las pruebas unitarias de la tabla están en 
 | N.º | Comportamiento | Nivel y motivo | Archivo y prueba |
 |---|---|---|---|
 | 1 | Búsqueda por jerarquía | Unitaria, recorre el árbol de espacios | `test_reservas.py::test_busqueda_jerarquica_actualiza_disponibilidad` |
-| 2 | Mitad de cancha y cancha completa | Integración, verifica conflictos por HTTP | `integracion/test_api_reservas.py::test_conflicto_cancha_completa_deja_libre_otra_mitad` |
-| 3 | Dos reservas por día | Integración, ambas versiones comparten el límite | `integracion/test_api_reservas.py::test_limite_diario_compartido_entre_versiones` |
+| 2 | Mitad de cancha y cancha completa | Integración, verifica conflictos por HTTP | `integracion/test_api_reservas.py::test_conflicto_cancha_completa_deja_libre_otra_mitad` · E2E en `e2e/test_conflictos.py::test_cancha_divisible` |
+| 3 | Dos reservas por día | Integración, ambas versiones comparten el límite | `integracion/test_api_reservas.py::test_limite_diario_compartido_entre_versiones` · E2E en `e2e/test_conflictos.py::test_limite_diario` |
 | 4 | Vencimiento y reasignación de oferta | Unitaria, adelanta el reloj simulado 15 minutos | `test_ofertas.py::test_vence_y_acepta_la_segunda` |
-| 5 | Caché de disponibilidad | Integración, cuenta lecturas y verifica invalidaciones | `integracion/test_eventos_calendario.py::test_cache_se_invalida_al_ocupar_y_liberar` |
+| 5 | Caché de disponibilidad | Integración, cuenta lecturas y verifica invalidaciones | `integracion/test_eventos_calendario.py::test_cache_se_invalida_al_ocupar_y_liberar` · E2E en `e2e/test_flujo_reservas.py::test_disponibilidad_reserva_y_liberacion` |
 | 6 | Caída del proveedor SMS | Integración, comprueba reintentos y cola muerta | `integracion/test_eventos_calendario.py::test_caida_sms_reintenta_y_aisla_avisos_agotados` |
 | 7 | Respuesta de pago perdida | Integración, reenvía la solicitud por HTTP | `test_http.py::test_pago_recupera_respuesta_perdida_sin_cobrar_dos_veces` |
 | 8 | Reembolso y retención de garantía | Integración, combina reloj simulado, cancelación y pagos | `integracion/test_eventos_calendario.py::test_cancelacion_resuelve_garantia_una_vez` |
@@ -275,22 +275,32 @@ Las rutas son relativas a `tests/`. Las pruebas unitarias de la tabla están en 
 | 13 | Prioridad del capitán | Unitaria, compara solicitudes antes y después de las 18:00 | `test_prioridad.py::test_prioridad_hasta_las_18` |
 | 14 | Reserva directa durante una oferta | Unitaria, comprueba el cierre y el turno siguiente | `test_ofertas.py::test_reserva_directa_cierra_oferta_y_conserva_fila` |
 | 15 | Suspensión por tres ausencias | Unitaria, adelanta siete días el reloj simulado | `test_reservas.py::test_tres_cancelaciones_tardias_suspenden_por_siete_dias` |
-| 16 | Sala y proyector asociado | Unitaria, verifica ocupaciones y restricciones de préstamo | `test_reservas.py::test_proyector_asociado_tiene_calendario_propio` |
+| 16 | Sala y proyector asociado | Unitaria, verifica ocupaciones y restricciones de préstamo | `test_reservas.py::test_proyector_asociado_tiene_calendario_propio` · E2E en `e2e/test_conflictos.py::test_equipo_asociado_ocupado` |
 | 17 | Conflicto en la segunda semana | Integración, verifica que la API no guarde una serie parcial | `integracion/test_api_reservas.py::test_serie_rechazada_no_deja_reservas_parciales` |
 
 ### Mediciones por nivel
 
-El 18 de diciembre de 2026 se ejecutaron en una copia aislada las pruebas de los PR [#23](https://github.com/danycaste1304/ReservaU_Pset4/pull/23), [#24](https://github.com/danycaste1304/ReservaU_Pset4/pull/24) y [#26](https://github.com/danycaste1304/ReservaU_Pset4/pull/26) junto con la corrección de observadores. Se usaron Windows, Python 3.14.4 y PostgreSQL 16. Los tres PR seguían abiertos al medir.
+Medición del árbol `47b01a5` (commit `caaa099`) con Python 3.12.16, PostgreSQL 16 y Docker Compose. Cada fila corresponde a una ejecución de pytest sin cobertura. Los tiempos excluyen la construcción y el arranque de los contenedores.
 
 | Nivel | Pruebas aprobadas | Tiempo |
 |---|---:|---:|
-| Unitarias | 92 | 4,77 s |
-| Integración | 107 | 24,41 s |
-| Punta a punta | Pendiente de Docker Compose y PR-3.4 | Sin medir |
+| Unitarias | 91 | 2,29 s |
+| Integración | 115 | 19,36 s |
+| Punta a punta | 13 | 9,56 s |
+
+Para reproducir la clasificación desde la raíz, usa estos comandos con una base de pruebas exclusiva en `TEST_DATABASE_URL` y el entorno E2E descrito arriba.
+
+```bash
+python -m pytest tests/unitarias tests/test_web_cliente.py tests/test_polimorfismo_recursos.py
+python -m pytest tests/integracion tests/test*.py -k "not test_web_cliente and not test_polimorfismo_recursos"
+python -m pytest -m e2e
+```
+
+En una ejecución adicional con `python -m pytest -m "not e2e" --cov` pasaron las 206 pruebas y la cobertura conjunta de `dominio/` y `casos_de_uso/` fue **93,64 %** (mínimo exigido del 80 %). Los 17 escenarios de `simulacion.py` tambión pasaron.
 
 ### 1. Integración continua
 
-Al 18 de diciembre de 2026, la mediana entre apertura y fusión fue de **6 h 40 min 51 s** (6,68 h). Se ordenaron las diferencias entre `merged_at` y `created_at` de los nueve PR fusionados en `dev` (#2, #4, #8, #10, #12, #15, #17, #18 y #20). El quinto valor correspondió al [PR #4](https://github.com/danycaste1304/ReservaU_Pset4/pull/4).
+Al 18 de diciembre de 2026, la mediana entre apertura y fusión de los 20 PR fusionados hasta el [#23](https://github.com/danycaste1304/ReservaU_Pset4/pull/23) fue de **2 h 31 min 7 s** (2,52 h). Ordenamos las diferencias entre `merged_at` y `created_at` de GitHub y promediamos las dos duraciones centrales, 7519 s del [#41](https://github.com/danycaste1304/ReservaU_Pset4/pull/41) y 10 615 s del [#40](https://github.com/danycaste1304/ReservaU_Pset4/pull/40).
 
 El [PR #2](https://github.com/danycaste1304/ReservaU_Pset4/pull/2) tardó 48 h 51 min 43 s. Sus tres commits ya existían al abrirlo. Casi todo el tiempo transcurrió hasta la aprobación, que llegó 52 segundos antes de la fusión. La revisión incluyó comparar la base con el PSet 3 y ejecutar los 17 escenarios. El historial no indica por qué se demoró la revisión.
 
