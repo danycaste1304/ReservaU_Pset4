@@ -8,11 +8,11 @@
 <ns0:rect x="90" y="215" width="285" height="100" rx="0" fill="#E8F6E8" stroke="black" stroke-width="2" />
 <ns0:text x="232.5" y="248.26000000000002" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" fill="#000">Streamlit</ns0:text>
 <ns0:text x="232.5" y="271.3" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" fill="#000">web/app.py</ns0:text>
-<ns0:text x="232.5" y="294.34000000000003" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" fill="#000">(PR-2.2)</ns0:text>
+<ns0:text x="232.5" y="294.34000000000003" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" fill="#000">(en dev)</ns0:text>
 <ns0:rect x="445" y="215" width="285" height="100" rx="0" fill="#E8F6E8" stroke="black" stroke-width="2" />
 <ns0:text x="587.5" y="248.26000000000002" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" fill="#000">Cliente HTTP</ns0:text>
 <ns0:text x="587.5" y="271.3" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" fill="#000">web/cliente.py</ns0:text>
-<ns0:text x="587.5" y="294.34000000000003" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" fill="#000">solo /v2 por API_URL</ns0:text>
+<ns0:text x="587.5" y="294.34000000000003" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" fill="#000">/v2 y /health</ns0:text>
 <ns0:rect x="805" y="215" width="385" height="100" rx="0" fill="#E8F6E8" stroke="black" stroke-width="2" />
 <ns0:text x="997.5" y="248.26000000000002" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" fill="#000">FastAPI</ns0:text>
 <ns0:text x="997.5" y="271.3" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" fill="#000">adaptadores/http.py</ns0:text>
@@ -20,7 +20,7 @@
 <ns0:rect x="1225" y="215" width="205" height="100" rx="0" fill="#E8F6E8" stroke="black" stroke-width="2" />
 <ns0:text x="1327.5" y="250.12" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" fill="#000">Idempotencia HTTP</ns0:text>
 <ns0:text x="1327.5" y="270.6" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" fill="#000">memoria / PostgreSQL</ns0:text>
-<ns0:text x="1327.5" y="291.08" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" fill="#000">(PR-1.3)</ns0:text>
+<ns0:text x="1327.5" y="291.08" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" fill="#000">(en dev)</ns0:text>
 <ns0:rect x="1460" y="215" width="310" height="100" rx="0" fill="#E8F6E8" stroke="black" stroke-width="2" />
 <ns0:text x="1615.0" y="259.78" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" fill="#000">simulacion.py</ns0:text>
 <ns0:text x="1615.0" y="282.82" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" fill="#000">Balanceador</ns0:text>
@@ -60,10 +60,10 @@
 <ns0:rect x="80" y="1150" width="260" height="105" rx="14" fill="#E8F6E8" stroke="black" stroke-width="2" />
 <ns0:text x="210.0" y="1186.69" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">RepositorioMemoria / SQLite</ns0:text>
 <ns0:text x="210.0" y="1208.45" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">RepositorioPostgreSQL</ns0:text>
-<ns0:text x="210.0" y="1230.21" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">(PR-1.3)</ns0:text>
+<ns0:text x="210.0" y="1230.21" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">(en dev)</ns0:text>
 <ns0:rect x="410" y="1150" width="260" height="105" rx="14" fill="#E8F6E8" stroke="black" stroke-width="2" />
 <ns0:text x="540.0" y="1197.57" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">RelojSimulado</ns0:text>
-<ns0:text x="540.0" y="1219.33" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">RelojSistema (PR-1.3)</ns0:text>
+<ns0:text x="540.0" y="1219.33" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">RelojSistema (en dev)</ns0:text>
 <ns0:rect x="740" y="1150" width="260" height="105" rx="14" fill="#E8F6E8" stroke="black" stroke-width="2" />
 <ns0:text x="870.0" y="1197.57" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">ColaMemoria</ns0:text>
 <ns0:text x="870.0" y="1219.33" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">franjas, avisos y pagos</ns0:text>
@@ -73,16 +73,16 @@
 <ns0:rect x="1400" y="1150" width="260" height="105" rx="14" fill="#E8F6E8" stroke="black" stroke-width="2" />
 <ns0:text x="1530.0" y="1186.69" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">ContabilidadPagos</ns0:text>
 <ns0:text x="1530.0" y="1208.45" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">PasarelaSimulada</ns0:text>
-<ns0:text x="1530.0" y="1230.21" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">PasarelaPostgreSQL (PR-1.3)</ns0:text>
+<ns0:text x="1530.0" y="1230.21" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">PasarelaPostgreSQL (en dev)</ns0:text>
 <ns0:rect x="1730" y="1150" width="260" height="105" rx="14" fill="#E8F6E8" stroke="black" stroke-width="2" />
 <ns0:text x="1860.0" y="1197.57" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">CacheDisponibilidad</ns0:text>
 <ns0:text x="1860.0" y="1219.33" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">memoria, TTL 20 s</ns0:text>
 <ns0:rect x="2060" y="1150" width="260" height="105" rx="14" fill="#E8F6E8" stroke="black" stroke-width="2" />
 <ns0:text x="2190.0" y="1186.69" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">RegistroUsuarios</ns0:text>
 <ns0:text x="2190.0" y="1208.45" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">RegistroUsuariosPostgreSQL</ns0:text>
-<ns0:text x="2190.0" y="1230.21" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">(PR-1.3)</ns0:text>
+<ns0:text x="2190.0" y="1230.21" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">(en dev)</ns0:text>
 <ns0:rect x="80" y="1300" width="2240" height="72" rx="14" fill="#E9F7E8" stroke="black" stroke-width="2" stroke-dasharray="7 5" />
-<ns0:text x="1200.0" y="1341.95" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">PostgreSQL (DATABASE_URL): reservas, usuarios, sesiones, cobros e idempotencia — PR-1.3</ns0:text>
+<ns0:text x="1200.0" y="1341.95" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#000">PostgreSQL (DATABASE_URL): reservas, usuarios, sesiones, cobros e idempotencia — en dev</ns0:text>
 <ns0:polyline points="375,265 445,265" fill="none" stroke="#000" stroke-width="2" marker-end="url(#arrow)" />
 <ns0:polyline points="730,265 805,265" fill="none" stroke="#000" stroke-width="2" marker-end="url(#arrow)" />
 <ns0:polyline points="1190,265 1225,265" fill="none" stroke="#000" stroke-width="2" marker-end="url(#arrow)" />
@@ -112,7 +112,7 @@
 <ns0:rect x="100" y="25" width="2200" height="55" fill="white" />
 <ns0:text x="1200.0" y="63.7" text-anchor="middle" font-family="Arial, sans-serif" font-size="32" fill="#000">Diagrama hexagonal de ReservaU — PSet 4</ns0:text>
 <ns0:rect x="150" y="78" width="2100" height="32" fill="white" />
-<ns0:text x="1200.0" y="99.6" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" fill="#000">Amarillo: núcleo    ·    Azul: interfaces y colaboradores    ·    Verde: adaptadores    ·    Punteado: PostgreSQL pendiente o colaborador sin Protocol</ns0:text>
+<ns0:text x="1200.0" y="99.6" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" fill="#000">Amarillo: núcleo    ·    Azul: interfaces y colaboradores    ·    Verde: adaptadores    ·    Punteado: enlace a PostgreSQL o colaborador sin Protocol</ns0:text>
 <ns0:rect x="60" y="138" width="650" height="40" fill="white" />
 <ns0:text x="385.0" y="166.05" text-anchor="middle" font-family="Arial, sans-serif" font-size="23" fill="#000">EXTERIOR — clientes y adaptadores de entrada</ns0:text>
 <ns0:rect x="60" y="410" width="750" height="42" fill="white" />
