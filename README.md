@@ -12,7 +12,7 @@ Partimos de la [implementación del PSet 3 de Daniela Castellanos](https://githu
 - **El reloj es simulado.** Las reglas que dependen del tiempo se pueden probar sin esperar.
 - **Hay 17 escenarios con verificaciones** en `simulacion.py`, que sirven de punto de partida para las pruebas automatizadas.
 
-El código se trasladó a la raíz del repositorio. El único cambio está en `adaptadores/repositorios.py`: el repositorio SQLite ahora cierra sus conexiones, porque en Windows las conexiones abiertas impedían terminar la simulación. `dominio/` y `casos_de_uso/` no se modificaron.
+El código se trasladó a la raíz del repositorio. Al trasladarlo, el único cambio fue en `adaptadores/repositorios.py`: el repositorio SQLite ahora cierra sus conexiones, porque en Windows las conexiones abiertas impedían terminar la simulación. FastAPI y PostgreSQL se agregaron sin tocar `dominio/` ni `casos_de_uso/`. Después, esas carpetas solo cambiaron para corregir el feedback del PSet 3 con TDD ([PR #20](https://github.com/danycaste1304/ReservaU_Pset4/pull/20)).
 
 ## Estructura
 
@@ -154,7 +154,7 @@ Cada PR y cada push a `dev` o `main` corre [`.github/workflows/ci.yml`](.github/
 Para correr lo mismo que `calidad` en tu computadora:
 
 ```bash
-python -m pip install -r requirements-dev.txt
+python -m pip install -r requirements-dev.txt -r web/requirements.txt
 ruff check .
 pytest -m "not e2e" --cov --cov-report=term-missing
 ```
@@ -183,6 +183,8 @@ Los diagramas de despliegue y de flujo están en [`docs/despliegue-pset4.md`](do
 3. Otra persona aprueba el despliegue en el ambiente `prod`.
 
 El workflow revisa que existan las imágenes de ese SHA en ghcr.io y le pide a Render que las use. Después `humo` revisa que `/health` devuelva el SHA pedido. Al final, el resumen del run muestra cuánto tardó todo; si pasa de 10 minutos, el run falla (RNF-35).
+
+Un rollback y un despliegue de `main` nunca corren a la vez: el segundo espera a que el primero termine, incluido `humo`. Si hay un despliegue de `main` en curso o esperando aprobación, recházalo o cancélalo para que el rollback pueda empezar.
 
 Para saber qué SHA usar, mira el historial de `main`; `/health` dice cuál está corriendo ahora. Solo se puede volver a commits que pasaron por `publicar`. Para regresar a la última versión, se lanza otra vez con el último SHA de `main`.
 

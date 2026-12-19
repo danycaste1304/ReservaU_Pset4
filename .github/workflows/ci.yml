@@ -7,6 +7,7 @@ on:
     branches: [dev, main]
 
 # En los PRs se cancela la corrida anterior; en dev y main no, para no cortar publicar o desplegar a la mitad.
+# El grupo cubre la corrida completa, hasta humo. rollback.yml usa el mismo grupo en main.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -49,6 +50,7 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgresql://postgres@localhost:5432/reservau_pruebas
+      TEST_DATABASE_URL: postgresql://postgres@localhost:5432/reservau_pruebas
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -57,7 +59,7 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
       - name: Instalar dependencias
-        run: pip install -r requirements-dev.txt
+        run: pip install -r requirements-dev.txt -r web/requirements.txt
       - name: Ruff
         run: ruff check .
       - name: Pruebas y cobertura (mínimo 80 %)

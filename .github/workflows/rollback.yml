@@ -11,6 +11,12 @@ on:
         required: true
         type: string
 
+# Mismo grupo que usa ci.yml en main. Cubre toda la corrida, hasta humo,
+# para que un rollback y un despliegue a producción nunca se crucen.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -59,10 +65,6 @@ jobs:
     environment:
       name: prod
       url: ${{ vars.URL_WEB }}
-    # Mismo turno que el job desplegar de ci.yml, para que un rollback y un despliegue no se crucen.
-    concurrency:
-      group: desplegar-main
-      cancel-in-progress: false
     outputs:
       url_api: ${{ vars.URL_API }}
       url_web: ${{ vars.URL_WEB }}
