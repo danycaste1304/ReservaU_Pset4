@@ -225,6 +225,87 @@ Un rollback y un despliegue de `main` nunca corren a la vez: el segundo espera a
 
 Para saber qué SHA usar, mira el historial de `main`; `/health` dice cuál está corriendo ahora. Solo se puede volver a commits que pasaron por `publicar`. Para regresar a la última versión, se lanza otra vez con el último SHA de `main`.
 
+## Decisiones del proyecto
+
+| Decisión | Requerimiento que la justifica | Alternativa descartada | Qué se rompe sin ella | Dónde está configurada |
+|---|---|---|---|---|
+| Estrategia de ramas: `feat/*` y `fix/*` salen de `dev`, y `dev` pasa a `main` | RNF-30, RNF-31 | Trabajar directo en `main` o en ramas largas | Los cambios se juntan tarde y las reglas se rompen sin que nadie lo note | Ramas del repositorio y job `origen` en [`ci.yml`](.github/workflows/ci.yml) |
+| Protección de ramas: PR, una aprobación y checks en verde | RNF-30 | Confiar en que nadie haga push directo | Cualquiera puede cambiar producción sin revisión | GitHub, *Settings → Branches*, para `dev` y `main` |
+| Etapas del pipeline: `calidad`, `punta_a_punta`, `publicar`, `desplegar` y `humo`, en ese orden | RNF-30, RNF-31, RNF-36 | Un solo job con todo | Se podría publicar o desplegar algo que no pasó las pruebas | `needs` de cada job en [`ci.yml`](.github/workflows/ci.yml) |
+| Versionado de imágenes por SHA, con `dev` y `prod` solo como referencia | RNF-35, RNF-36 | Desplegar con `latest` o `prod` | No se sabe qué versión corre ni a cuál volver | Job `publicar` y `ARG BUILD_SHA` del [`Dockerfile`](Dockerfile) |
+| Dos ambientes, `dev` y `prod` | RNF-33 | Un solo ambiente para todo | Las pruebas manuales llegan a los estudiantes | GitHub, *Settings → Environments*, y servicios de Render |
+| Aprobación de producción por otra persona | RNF-30 | Desplegar `main` automáticamente | Quien hizo el cambio lo pone en producción sin que nadie más decida | Ambiente `prod`: *Required reviewers* y *Prevent self-review* |
+| Una base de datos por ambiente, en cuentas distintas de Render | RNF-33 | Una base compartida | Los datos de prueba aparecen en producción | `DATABASE_URL` de cada servicio de Render |
+| Secretos en GitHub Environments y en Render | RNF-34 | Guardarlos en el código o en un `.env` subido | Las credenciales quedan en el historial | *Environments* de GitHub y variables de Render; [`.env.example`](.env.example) solo tiene los nombres |
+| Rollback por SHA, sin reconstruir | RNF-35 | Hacer `git revert` y esperar todo el pipeline | Volver atrás tarda más y depende de construir otra vez | [`rollback.yml`](.github/workflows/rollback.yml) |
+| La web habla con la API solo por HTTP | RF-49, RNF-25 del PSet 3 | Importar `dominio/` y `casos_de_uso/` desde Streamlit | Las reglas se duplican y la web se salta los contratos | [`web/cliente.py`](web/cliente.py) y `API_URL` |
+
+## Recorrido de los incidentes
+
+### Cancelación del capitán de 24 a 2 horas
+
+- **Qué requerimiento lo define:** RF-23 del PSet 3 dice que el capitán cancela con al menos 24 horas. RNF-30 dice cómo debe entrar un cambio a `main`.
+- **Qué prueba lo detecta:** dos pruebas unitarias, `test_ventana_de_cancelacion` en [`test_cancelacion.py`](tests/unitarias/dominio/test_cancelacion.py) y `test_capitan_no_puede_cancelar_con_solo_dos_horas_sin_penalizacion` en [`test_reservas.py`](tests/unitarias/casos_de_uso/test_reservas.py). Son unitarias porque usan el reloj simulado.
+- **Qué impide que llegue a producción:** el check `calidad` falla, y la protección de `dev` y `main` no debe dejar fusionar sin ese check y sin una aprobación. Los checks obligatorios todavía no están activados (ver [Evidencias](#evidencias)).
+- **Dónde está la evidencia:** en el job `calidad` de cada PR. Para comprobarlo en una copia local, cambia `horas_cancelacion_capitan` de 24 a 2 en `dominio/modelo.py` y ejecuta `python -m pytest tests/unitarias -k "cancel"`. Lo hicimos en la [revisión del PR #23](https://github.com/danycaste1304/ReservaU_Pset4/pull/23#pullrequestreview-6420630268) y fallaron las dos.
+- **Cómo se recupera:** con [`rollback.yml`](#rollback) y el SHA anterior de `main`. El límite es de 10 minutos (RNF-35). El tiempo real se anota en [Evidencias](#evidencias).
+
+### Todos los incidentes
+
+| Incidente | Requerimiento | Qué lo detecta | Qué lo impide | Cómo se recupera |
+|---|---|---|---|---|
+| 1. Push directo a producción | RNF-30 | `calidad` y `punta_a_punta` | Protección de `main` y job `origen` | Rollback al SHA anterior |
+| 2. Ramas de tres semanas | RNF-31 | Pruebas del límite de dos reservas: unitarias, de contrato y por HTTP | PRs pequeños hacia `dev`, con las pruebas sobre el código ya mezclado | Corregir en una rama `fix/*`, o rollback si llegó a `main` |
+| 3. Otra versión de Python | RNF-32 | `punta_a_punta` corre las mismas imágenes que se construyen para desplegar | Python 3.12 en `setup-python` y en los dos `Dockerfile` | Rollback a la imagen anterior, que trae su propio Python |
+| 4. 40 reservas ficticias | RNF-33 | Las pruebas e2e se detienen si el entorno no es `e2e`, y las de PostgreSQL si la base no se llama `test` o `prueba` | Bases separadas por ambiente; `humo` no crea datos | Anular las reservas como administrador |
+| 5. Credenciales en el historial | RNF-34 | Revisión del PR y lista de la plantilla | Secretos solo en GitHub Environments y Render; `.env` está en `.gitignore` | Cambiar la credencial; borrar el commit no basta |
+| 6. Rollback de dos horas | RNF-35 | `rollback.yml` mide el tiempo y falla si llega a 10 minutos | Imágenes guardadas por SHA | `rollback.yml` con el SHA elegido |
+| 7. No se sabía qué versión corría | RNF-36 | `humo` falla si `/health` no devuelve el SHA esperado | `BUILD_SHA` se fija al construir la imagen | Consultar `/health` y comparar con el historial de `main` |
+
+## Evidencias
+
+| Evidencia | Enlace |
+|---|---|
+| TDD 1 | [PR #20](https://github.com/danycaste1304/ReservaU_Pset4/pull/20) |
+| Pipeline en rojo | [Ejecución del PR #23](https://github.com/danycaste1304/ReservaU_Pset4/actions/runs/50426081407): `calidad` falló por 8 pruebas del cliente HTTP |
+| Pipeline en verde | [Ejecución del mismo PR después de corregirlo](https://github.com/danycaste1304/ReservaU_Pset4/actions/runs/50426467186) |
+| Imágenes | [`ghcr.io/danycaste1304/reservau-api`](https://ghcr.io/danycaste1304/reservau-api) y [`ghcr.io/danycaste1304/reservau-web`](https://ghcr.io/danycaste1304/reservau-web) |
+| Checks obligatorios en `dev` y `main` | Pendiente: hay que activarlos en *Settings → Branches* |
+| Revisor obligatorio en `prod` | Pendiente: hay que activarlo en *Settings → Environments* |
+| API y web de `dev` | Pendiente: faltan los servicios de Render |
+| API y web de `prod` | Pendiente: faltan los servicios de Render |
+| Aprobación de producción | Pendiente |
+| Rollback y cuánto tardó | Pendiente |
+
+## Contribuciones
+
+| Integrante | PRs fusionados en `dev` | Revisiones con comentarios |
+|---|---|---|
+| Daniela Castellanos ([@danycaste1304](https://github.com/danycaste1304)) | [#4](https://github.com/danycaste1304/ReservaU_Pset4/pull/4), [#10](https://github.com/danycaste1304/ReservaU_Pset4/pull/10), [#18](https://github.com/danycaste1304/ReservaU_Pset4/pull/18), [#20](https://github.com/danycaste1304/ReservaU_Pset4/pull/20), [#22](https://github.com/danycaste1304/ReservaU_Pset4/pull/22) | [#2](https://github.com/danycaste1304/ReservaU_Pset4/pull/2#pullrequestreview-6364047640), [#8](https://github.com/danycaste1304/ReservaU_Pset4/pull/8#pullrequestreview-6385082581), [#12](https://github.com/danycaste1304/ReservaU_Pset4/pull/12#pullrequestreview-6385257960), [#15](https://github.com/danycaste1304/ReservaU_Pset4/pull/15#pullrequestreview-6385402714), [#24](https://github.com/danycaste1304/ReservaU_Pset4/pull/24#pullrequestreview-6419269149), [#26](https://github.com/danycaste1304/ReservaU_Pset4/pull/26#pullrequestreview-6419279483), [#31](https://github.com/danycaste1304/ReservaU_Pset4/pull/31#pullrequestreview-6418402878) |
+| Carlos Quitigüiña ([@CARLQUITI](https://github.com/CARLQUITI)) | [#8](https://github.com/danycaste1304/ReservaU_Pset4/pull/8), [#12](https://github.com/danycaste1304/ReservaU_Pset4/pull/12), [#15](https://github.com/danycaste1304/ReservaU_Pset4/pull/15), [#29](https://github.com/danycaste1304/ReservaU_Pset4/pull/29), [#31](https://github.com/danycaste1304/ReservaU_Pset4/pull/31), [#35](https://github.com/danycaste1304/ReservaU_Pset4/pull/35) | [#4](https://github.com/danycaste1304/ReservaU_Pset4/pull/4#pullrequestreview-6384535861), [#10](https://github.com/danycaste1304/ReservaU_Pset4/pull/10#pullrequestreview-6384979408), [#33](https://github.com/danycaste1304/ReservaU_Pset4/pull/33#pullrequestreview-6418961768), [#37](https://github.com/danycaste1304/ReservaU_Pset4/pull/37#pullrequestreview-6419076603) |
+| JL ([@JLwuw](https://github.com/JLwuw)) | [#23](https://github.com/danycaste1304/ReservaU_Pset4/pull/23), [#24](https://github.com/danycaste1304/ReservaU_Pset4/pull/24), [#26](https://github.com/danycaste1304/ReservaU_Pset4/pull/26), [#41](https://github.com/danycaste1304/ReservaU_Pset4/pull/41) | [#17](https://github.com/danycaste1304/ReservaU_Pset4/pull/17#pullrequestreview-6415998316), [#18](https://github.com/danycaste1304/ReservaU_Pset4/pull/18#pullrequestreview-6416107129), [#20](https://github.com/danycaste1304/ReservaU_Pset4/pull/20#pullrequestreview-6416132535), [#40](https://github.com/danycaste1304/ReservaU_Pset4/pull/40#pullrequestreview-6419933853) |
+| Erick Torres ([@etorress1](https://github.com/etorress1)) | [#2](https://github.com/danycaste1304/ReservaU_Pset4/pull/2), [#17](https://github.com/danycaste1304/ReservaU_Pset4/pull/17), [#33](https://github.com/danycaste1304/ReservaU_Pset4/pull/33), [#37](https://github.com/danycaste1304/ReservaU_Pset4/pull/37), [#40](https://github.com/danycaste1304/ReservaU_Pset4/pull/40) | [#22](https://github.com/danycaste1304/ReservaU_Pset4/pull/22#pullrequestreview-6418986298), [#23](https://github.com/danycaste1304/ReservaU_Pset4/pull/23#pullrequestreview-6420630268), [#35](https://github.com/danycaste1304/ReservaU_Pset4/pull/35#pullrequestreview-6418984265), [#41](https://github.com/danycaste1304/ReservaU_Pset4/pull/41#pullrequestreview-6420630445) |
+
+## Decisiones de diseño — preguntas 4 y 5
+
+### 4. Pruebas intermitentes
+
+La arreglamos. Se puede volver a correr una vez para no frenar un cambio urgente, pero antes se abre un issue con el enlace a la ejecución que falló y alguien queda a cargo. No la quitamos del pipeline, porque ese recorrido quedaría sin prueba y nadie se acordaría de devolverla.
+
+Como la causa es ajena a ReservaU, el arreglo casi siempre está en la prueba: esperar a que el servicio esté listo en vez de esperar un tiempo fijo, o no depender de datos de otra prueba. Por eso `punta_a_punta` usa `docker compose up --wait`, y cada prueba crea su propio usuario y busca una fecha libre.
+
+Una de cada cien parece poco, pero se acumula: si hubiera 13 pruebas así, fallaría cerca del 12 % de las ejecuciones. Un equipo que reintenta hasta ver el verde deja de creerle al rojo. El día que el fallo sea real, por ejemplo la regla de las 24 horas del capitán, también le va a dar a reintentar.
+
+### 5. Disponibilidad en Render Free
+
+Después de 15 minutos sin tráfico, el servicio se apaga. La primera solicitud tiene que esperar a que arranque otra vez, y eso puede tardar cerca de un minuto. Si la web y la API están dormidas, se suman las dos esperas. Por eso el cliente web espera hasta 60 segundos y, si no alcanza, muestra un mensaje y un botón para reintentar.
+
+A `humo` lo afecta menos, porque corre justo después de desplegar. Igual no falla con la primera respuesta mala: vuelve a preguntar cada 10 segundos hasta que `/health` muestre el SHA esperado, con un máximo de 5 minutos para todo el job. Si Render tarda más, `humo` falla aunque el código esté bien.
+
+El requisito del PSet 3 que no se cumple es **RNF-21**: pide seguir atendiendo durante un pico de 430 solicitudes por segundo aunque se caiga una instancia. Aquí hay una sola instancia por servicio, que además se apaga sola. Tampoco se cumple del todo **RNF-19**, porque la cola de avisos vive en memoria y se pierde al apagarse el servicio.
+
+Para cumplirlos usaríamos un plan que no se suspenda, con al menos dos instancias de la API detrás del balanceador y el health check en `/health`. Las reservas, los cobros y las claves de idempotencia ya están en PostgreSQL, así que las instancias los compartirían. Faltaría pasar a un almacén compartido la caché, la lista de espera y las colas, y hacer una prueba de carga con 430 solicitudes por segundo.
+
 ## Decisiones de diseño — preguntas 2 y 3
 
 ### 2. Entrega continua o despliegue continuo
