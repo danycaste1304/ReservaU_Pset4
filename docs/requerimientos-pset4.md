@@ -22,6 +22,12 @@ Todo cambio en `dev` y `main` debe entrar por un pull request con al menos una a
 
 **Verificación:** un push directo a cada rama es rechazado, y todos los commits de `dev` y `main` posteriores al inicial pertenecen a un pull request fusionado.
 
+### RNF-31: integración frecuente y detección de regresiones
+
+Cada rama de trabajo debe partir de `dev` y limitarse a un cambio que pueda integrarse y probarse de forma independiente. El equipo debe abrir un pull request en cuanto tenga una primera versión comprobable y mantener la rama actualizada con `dev` antes de fusionarla. Cada actualización del pull request debe ejecutar las pruebas automáticas sobre el cambio integrado con la rama de destino. Si falla una prueba, se debe bloquear la fusión.
+
+**Verificación:** revisar en GitHub Actions que los checks del último cambio se ejecutaron con la versión vigente de `dev`. En una copia local, permitir temporalmente una tercera reserva del mismo estudiante para el mismo recurso y día. Al ejecutar `python -m pytest tests/unitarias/casos_de_uso/test_reservas.py -k tercera_reserva`, la prueba debe fallar con la regresión y pasar al restaurar el límite de dos reservas.
+
 ### RNF-32: misma versión de Python en desarrollo, pruebas y despliegue
 
 La API y la aplicación web deben ejecutarse con Python 3.12 en todos los entornos: en la máquina de cada integrante, en el pipeline de GitHub Actions y en los servicios desplegados. En local, el entorno virtual se crea con `python3.12 -m venv`. En CI, el job `calidad` fija la versión con `setup-python` en `3.12`. Cuando se definan las imágenes de contenedor de la API y de la web, deben partir de una imagen base de Python 3.12. Ningún entorno debe usar otra versión menor de Python.
