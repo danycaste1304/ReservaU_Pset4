@@ -1,7 +1,7 @@
 """Interfaz web en Streamlit para ReservaU.
 
-Se comunica exclusivamente con la API a través de web.cliente (endpoints /v2/)
-y no importa nada de dominio/, casos_de_uso/ ni adaptadores/.
+Se comunica exclusivamente con la API a través de web.cliente (endpoints /v2/
+y GET /health) y no importa nada de dominio/, casos_de_uso/ ni adaptadores/.
 """
 
 from __future__ import annotations
@@ -40,10 +40,13 @@ def _clave_para_operacion(nombre: str, carga: dict[str, Any]) -> str:
     return clave
 
 
+_ESTADOS_TRANSITORIOS = frozenset({502, 503, 504})
+
+
 def _cerrar_clave(
     nombre: str, respuesta: RespuestaAPI, conservar: bool = False
 ) -> None:
-    if conservar or respuesta.estado == 503:
+    if conservar or respuesta.estado in _ESTADOS_TRANSITORIOS:
         return
     st.session_state.setdefault("claves_idempotencia", {}).pop(nombre, None)
 
@@ -60,12 +63,50 @@ def _mostrar_flash() -> None:
             st.info(texto)
 
 
-def _guardar_sesion(token: str, usuario: dict[str, Any]) -> None:
+def _render_indicador_entorno(resp_salud: RespuestaAPI) -> dict[str, Any] | None:
+    if not resp_salud.ok or not isinstance(resp_salud.datos, dict):
+        return None
+    datos = resp_salud.datos
+    estado = str(datos.get("estado") or "desconocido").strip().lower()
+    entorno = str(datos.get("entorno") or "desconocido").strip().lower()
+    sha = str(datos.get("sha") or "desconocido").strip()
+    sha_corto = sha[:7] if sha != "desconocido" and len(sha) > 7 else sha
+    etiqueta_entorno = entorno.upper()
+
+    if estado != "ok":
+        st.error(
+            f"Estado de la API: {estado} · Entorno: {etiqueta_entorno} · "
+            f"Versión: {sha_corto}"
+        )
+    elif entorno == "prod":
+        st.warning(
+            f"Entorno: {etiqueta_entorno} (producción — no crear reservas de prueba) · "
+            f"Versión: {sha_corto}"
+        )
+    elif entorno == "dev":
+        st.info(
+            f"Entorno: {etiqueta_entorno} (desarrollo) · Versión: {sha_corto}"
+        )
+    else:
+        st.info(f"Entorno: {etiqueta_entorno} · Versión: {sha_corto}")
+
+    st.sidebar.caption(f"API: **{etiqueta_entorno}** · `{sha_corto}`")
+    return {"estado": estado, "entorno": entorno, "sha": sha}
+
+
+def _guardar_sesion(
+    token: str,
+    usuario: dict[str, Any],
+    sincronizar_selector: bool = False,
+) -> None:
     st.session_state["token"] = token
     st.session_state["usuario_email"] = usuario["email"]
     st.session_state["usuario_rol"] = usuario.get("rol", "estudiante")
     st.session_state["usuario_equipo"] = usuario.get("equipo")
     st.session_state["claves_idempotencia"] = {}
+    if sincronizar_selector:
+        # El selectbox ya fue instanciado en este ciclo; se aplica antes de crearlo en el rerun.
+        st.session_state["selector_usuario_pendiente"] = usuario["email"]
 
 
 def _limpiar_sesion() -> None:
@@ -75,6 +116,7 @@ def _limpiar_sesion() -> None:
         "usuario_rol",
         "usuario_equipo",
         "claves_idempotencia",
+        "selector_usuario_pendiente",
     ):
         st.session_state.pop(campo, None)
 
@@ -104,11 +146,16 @@ def _render_sidebar(cliente: ClienteReservaU) -> list[dict[str, Any]]:
     if usuarios:
         emails = list(usuarios_por_email.keys())
         actual = st.session_state.get("usuario_email")
-        indice = emails.index(actual) if actual in emails else 0
+        pendiente = st.session_state.pop("selector_usuario_pendiente", None)
+        if pendiente in emails:
+            st.session_state["selector_usuario"] = pendiente
+        elif st.session_state.get("selector_usuario") not in emails:
+            st.session_state["selector_usuario"] = (
+                actual if actual in emails else emails[0]
+            )
         elegido = st.sidebar.selectbox(
             "Seleccionar usuario",
             options=emails,
-            index=indice,
             key="selector_usuario",
             format_func=lambda correo: (
                 f"{correo} ({usuarios_por_email[correo].get('rol', 'estudiante')})"
@@ -167,21 +214,24 @@ def _render_sidebar(cliente: ClienteReservaU) -> list[dict[str, Any]]:
             clave_login = st.text_input("Contraseña", type="password", key="login_clave")
             enviar_login = st.form_submit_button("Iniciar sesión")
         if enviar_login:
-            resp_login = cliente.iniciar_sesion(email_login.strip(), clave_login)
-            token = (resp_login.datos or {}).get("token") if resp_login.ok else None
-            if token:
-                info = usuarios_por_email.get(
-                    email_login.strip(),
-                    {"email": email_login.strip(), "rol": "estudiante", "equipo": None},
-                )
-                _guardar_sesion(token, info)
-                st.session_state["mensaje_flash"] = (
-                    "success",
-                    f"Sesión iniciada como {info['email']}.",
-                )
-                st.rerun()
+            if not email_login.strip() or not clave_login:
+                st.sidebar.warning("Ingresa correo y contraseña.")
             else:
-                st.sidebar.error(resp_login.error or "Credenciales inválidas.")
+                resp_login = cliente.iniciar_sesion(email_login.strip(), clave_login)
+                token = (resp_login.datos or {}).get("token") if resp_login.ok else None
+                if token:
+                    info = usuarios_por_email.get(
+                        email_login.strip(),
+                        {"email": email_login.strip(), "rol": "estudiante", "equipo": None},
+                    )
+                    _guardar_sesion(token, info, sincronizar_selector=True)
+                    st.session_state["mensaje_flash"] = (
+                        "success",
+                        f"Sesión iniciada como {info['email']}.",
+                    )
+                    st.rerun()
+                else:
+                    st.sidebar.error(resp_login.error or "Credenciales inválidas.")
 
     return usuarios
 
@@ -753,6 +803,25 @@ def main() -> None:
     except ValueError as exc:
         st.error(str(exc))
         st.stop()
+
+    with st.spinner("Conectando con la API de ReservaU..."):
+        resp_salud = cliente.consultar_salud()
+
+    if resp_salud.estado in _ESTADOS_TRANSITORIOS:
+        st.error(
+            resp_salud.error
+            or "No se pudo conectar con la API de ReservaU. Espera unos segundos e intenta de nuevo."
+        )
+        if st.button("Reintentar conexión", key="btn_reintentar_api"):
+            st.rerun()
+        return
+
+    if not resp_salud.ok:
+        st.warning(
+            "No se pudo verificar el ambiente y la versión de la API en /health."
+        )
+    elif _render_indicador_entorno(resp_salud) is None:
+        st.warning("No se pudo interpretar la respuesta de /health.")
 
     usuarios = _render_sidebar(cliente)
     token = st.session_state.get("token")

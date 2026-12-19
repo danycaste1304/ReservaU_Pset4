@@ -1,5 +1,7 @@
 """Pruebas unitarias del cliente HTTP /v2/ con dobles de transporte."""
 
+import urllib.error
+
 from web.cliente import (
     ClienteReservaU,
     _mensaje_error,
@@ -158,3 +160,62 @@ def test_rutas_v2_restantes_y_selector_sin_login():
     assert all(
         url.startswith("http://api:8000/v2/") for _, url, _, _ in llamadas
     )
+
+
+def test_timeout_por_defecto_es_60s_y_diferencia_red_vs_timeout():
+    timeouts = []
+
+    def transporte_timeout_envuelto(metodo, url, cabeceras, cuerpo, timeout):
+        timeouts.append(timeout)
+        raise urllib.error.URLError(TimeoutError("read timed out interno"))
+
+    c_timeout = ClienteReservaU("http://localhost:8000", transporte=transporte_timeout_envuelto)
+    r_timeout = c_timeout.listar_reservas("tok")
+    assert timeouts == [60.0]
+    assert not r_timeout.ok and r_timeout.estado == 503
+    assert "No se pudo conectar" in r_timeout.error
+    assert "despertando" in r_timeout.error
+    assert "read timed out interno" not in r_timeout.error
+
+    def transporte_sin_conexion(metodo, url, cabeceras, cuerpo, timeout):
+        raise urllib.error.URLError(ConnectionRefusedError("Connection refused interno"))
+
+    r_red = ClienteReservaU("http://localhost:8000", transporte=transporte_sin_conexion).listar_reservas("tok")
+    assert not r_red.ok and r_red.estado == 503
+    assert "No se pudo conectar" in r_red.error
+    assert "Connection refused interno" not in r_red.error
+    assert r_red.error != r_timeout.error
+
+
+def test_502_y_504_devuelven_mensajes_de_arranque_sin_traza():
+    for codigo in (502, 504):
+        def transporte(metodo, url, cabeceras, cuerpo, timeout, _codigo=codigo):
+            return _codigo, {"detail": "Bad Gateway internal stacktrace"}
+
+        resp = ClienteReservaU("http://localhost:8000", transporte=transporte).listar_espacios("tok")
+        assert not resp.ok
+        assert resp.estado == codigo
+        assert resp.datos is None
+        assert "stacktrace" not in resp.error
+        assert "Bad Gateway" not in resp.error
+
+
+def test_consultar_salud_usa_get_health_y_solicitar_sigue_limitado_a_v2():
+    llamadas = []
+
+    def transporte(metodo, url, cabeceras, cuerpo, timeout):
+        llamadas.append((metodo, url, cabeceras, cuerpo))
+        return 200, {"estado": "ok", "entorno": "dev", "sha": "2225d85abcdef"}
+
+    cliente = ClienteReservaU("http://api:8000/", transporte=transporte)
+    resp = cliente.consultar_salud()
+    assert resp.ok
+    assert resp.datos == {"estado": "ok", "entorno": "dev", "sha": "2225d85abcdef"}
+    assert llamadas == [("GET", "http://api:8000/health", {"Accept": "application/json"}, None)]
+
+    try:
+        cliente._solicitar("GET", "/v1/reservas")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("_solicitar debe rechazar rutas fuera de /v2/")

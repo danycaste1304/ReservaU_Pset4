@@ -6,13 +6,13 @@ Trabajo grupal de Diseño de Sistemas. ReservaU permite consultar y reservar can
 
 Partimos de la [implementación del PSet 3 de Daniela Castellanos](https://github.com/danycaste1304/diseno-de-sistemas/tree/3b585e9/psets/pset-03). La elegimos por estas razones:
 
-- **Las capas ya están separadas.** `dominio/` y `casos_de_uso/` no importan nada de `adaptadores/`, así que FastAPI y PostgreSQL se pueden agregar como adaptadores nuevos.
-- **El repositorio ya es intercambiable.** Hay una versión en memoria y otra en SQLite con las mismas operaciones. PostgreSQL será la tercera.
+- **Las capas ya están separadas.** `dominio/` y `casos_de_uso/` no importan nada de `adaptadores/`, lo que permitió agregar FastAPI y PostgreSQL como adaptadores.
+- **El repositorio ya es intercambiable.** Hay una versión en memoria y otra en SQLite con las mismas operaciones. PostgreSQL se incorporó como tercera implementación.
 - **Los contratos de la API ya existen.** `/v1/` y `/v2/` están definidos y documentados, y `POST /v2/reservas` ya exige `Idempotency-Key`.
-- **El reloj es simulado.** Las reglas que dependen del tiempo se pueden probar sin esperar.
+- **La simulación usa un reloj controlable.** Las reglas que dependen del tiempo se pueden probar sin esperar; en los entornos desplegados se usa el reloj del sistema.
 - **Hay 17 escenarios con verificaciones** en `simulacion.py`, que sirven de punto de partida para las pruebas automatizadas.
 
-El código se trasladó a la raíz del repositorio. El único cambio está en `adaptadores/repositorios.py`: el repositorio SQLite ahora cierra sus conexiones, porque en Windows las conexiones abiertas impedían terminar la simulación. `dominio/` y `casos_de_uso/` no se modificaron.
+El código se trasladó a la raíz del repositorio. Al trasladarlo, el único cambio fue en `adaptadores/repositorios.py`: el repositorio SQLite ahora cierra sus conexiones, porque en Windows las conexiones abiertas impedían terminar la simulación. FastAPI y PostgreSQL se agregaron sin tocar `dominio/` ni `casos_de_uso/`. Después, esas carpetas solo cambiaron para corregir el feedback del PSet 3 con TDD ([PR #20](https://github.com/danycaste1304/ReservaU_Pset4/pull/20)).
 
 ## Estructura
 
@@ -21,8 +21,12 @@ El código se trasladó a la raíz del repositorio. El único cambio está en `a
 | `dominio/` | Reglas de negocio |
 | `casos_de_uso/` | Operaciones de ReservaU y puertos |
 | `adaptadores/` | API HTTP, repositorios en memoria, SQLite y PostgreSQL, e infraestructura simulada |
+| `web/` | Aplicación web en Streamlit (`app.py`), cliente HTTP `/v2/` (`cliente.py`), `requirements.txt` y `Dockerfile` |
+| `tests/` | Pruebas unitarias, de integración, de contrato y de PostgreSQL |
+| `Dockerfile` | Imagen de la API FastAPI (recibe `ARG BUILD_SHA`) |
+| `docker-compose.yml` | Levanta PostgreSQL, API y aplicación web |
 | `simulacion.py` | Escenarios del PSet 3 |
-| `docs/` | [Requerimientos del PSet 4](docs/requerimientos-pset4.md) |
+| `docs/` | [Requerimientos del PSet 4](docs/requerimientos-pset4.md), [diagrama hexagonal actualizado](docs/arquitectura-hexagonal-pset4.md) y [diagramas de despliegue y flujo](docs/despliegue-pset4.md) |
 | `pset-03/` | Documentación original del PSet 3 |
 
 ## Ejecutar la simulación del PSet 3
@@ -68,15 +72,15 @@ python -m uvicorn adaptadores.servidor:app --reload
 
 Para ejecutar las pruebas de PostgreSQL, configura `TEST_DATABASE_URL` con una
 base efímera cuyo nombre contenga `test` o `prueba` y ejecuta
-`python -m pytest -q`. En CI también puede usarse `DATABASE_URL` del servicio
+`python -m pytest -q -m "not e2e"`. En CI también puede usarse `DATABASE_URL` del servicio
 PostgreSQL efímero; su nombre debe contener `test` o `prueba`. La API exige `DATABASE_URL` cuando `ENTORNO` es
 `dev` o `prod`.
 
 La documentación interactiva queda en `http://127.0.0.1:8000/docs`.
 `GET /health` devuelve `estado`, `entorno` (valor de `ENTORNO`, por defecto `local`)
-y `sha` (valor de `BUILD_SHA`, por defecto `desconocido`). El Dockerfile de
-PR-2.4 debe pasar el SHA del commit al contenedor como `BUILD_SHA` para que
-el endpoint identifique la versión desplegada.
+y `sha` (valor de `BUILD_SHA`, por defecto `desconocido`). El `Dockerfile` de la
+API recibe `ARG BUILD_SHA` y lo expone como variable de entorno para que el
+endpoint identifique la versión desplegada.
 `POST /v2/usuarios` registra estudiantes y `POST /v2/sesiones` entrega un token
 tras verificar correo y contraseña. Las rutas de reservas y pagos reciben ese
 valor en la cabecera `Authorization`. Para crear un administrador local, configura
@@ -93,24 +97,78 @@ configurado en el entorno. Para que aparezcan estudiantes en el selector, se
 registran con `POST /v2/usuarios`; un administrador puede asignar el rol de
 capitán mediante `POST /v2/prioridades`.
 
+## Sistema completo con Docker Compose
+
+Requiere Docker con Compose v2 (no necesita archivo `.env` para arrancar):
+
+```bash
+BUILD_SHA=$(git rev-parse HEAD) docker compose up --build --detach --wait
+```
+
+- Aplicación web (Streamlit): `http://localhost:8501`
+- API y documentación interactiva: `http://localhost:8000/docs`
+- Estado y versión: `http://localhost:8000/health`
+
+En Compose, la API usa la base interna `postgresql://postgres@db:5432/reservau` y
+la web se comunica con `http://api:8000`. Por defecto `ENTORNO` es `local` (usa
+`RelojSimulado`); pasa `ENTORNO=dev` si quieres usar `RelojSistema` para probar
+vencimientos en tiempo real. Para incluir una cuenta de administración en el
+selector, define `ADMIN_EMAIL` y `ADMIN_CLAVE` en tu `.env` o en la shell antes
+de levantar los contenedores.
+
+Para detener el sistema conservando los datos usa `docker compose down`; para
+borrar también la base local usa `docker compose down --volumes`.
+
+Las imágenes también se pueden construir por separado desde la raíz del
+repositorio:
+
+```bash
+docker build --build-arg BUILD_SHA=$(git rev-parse HEAD) -t reservau-api .
+docker build -f web/Dockerfile -t reservau-web .
+```
+
+Para ejecutar la aplicación web sin Docker (con la API corriendo en `8000`),
+instala `web/requirements.txt` y ejecuta:
+
+```bash
+PYTHONPATH=. API_URL=http://127.0.0.1:8000 streamlit run web/app.py
+```
+
 ## Variables de entorno
 
 [`.env.example`](.env.example) contiene las variables del sistema, sin sus valores. Cópialo como `.env` para trabajar en tu computadora. Git ignora `.env`.
 
+## Decisiones de diseño — preguntas 6 y 7
+
+### 6. Disponibilidad sin recargar la página
+
+Si dos estudiantes consultan la misma sala y uno la reserva, el otro se entera cuando su cliente vuelve a consultar `GET /v2/disponibilidad`. Los endpoints actuales no envían eventos en vivo. En la simulación, la reserva invalida la caché compartida; con instancias que mantengan cachés independientes, otra instancia podría conservar la respuesta anterior hasta que venza su TTL de 20 segundos. La confirmación consulta el repositorio y valida de nuevo la disponibilidad, por lo que una vista atrasada no autoriza una segunda reserva.
+
+Para actualizar la vista sin que el estudiante recargue la página, la aplicación web podría consultar `/v2/disponibilidad` periódicamente y refrescar el resultado. Si se requiere aviso inmediato, una futura ruta `/v2/` con Server-Sent Events podría enviar un evento de cambio y el cliente consultaría otra vez el estado. Con varias instancias, el evento y la invalidación de caché tendrían que distribuirse mediante un mecanismo compartido; un Observer dentro de una sola instancia no informa a las demás. Esto es una propuesta de diseño, no una función implementada en este PSet.
+
+### 7. Feed de actividad de equipos oficiales
+
+Elegimos **fan-out on write** como punto de partida: al confirmarse una reserva de un equipo oficial, un trabajador prepararía una entrada para el feed de sus seguidores; leer el feed sería una consulta sencilla de entradas recientes. El [cálculo de demanda del PSet 3](pset-03/README.md#punto-5--decisiones-de-escalabilidad-acordadas) estima 20 consultas y 1,5 reservas por estudiante en la hora de inscripción: aproximadamente **13 consultas por reserva**. Esa relación favorece optimizar las lecturas, aunque corresponde a consultas de ReservaU en general y **no mide todavía las visitas al feed**.
+
+El costo sería escribir una entrada por seguidor, incluso para quien no abra el feed. Antes de implementarlo mediríamos las lecturas reales del feed y cuántos seguidores tiene cada equipo. Si algunos equipos generan demasiadas copias, podríamos calcular sus entradas al leer y combinar ambos enfoques. El feed es solo una decisión de diseño: no se implementa en el PSet 4.
+
 ## Checks de GitHub Actions
 
-Cada PR hacia `dev` o `main` corre [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
+Cada PR y cada push a `dev` o `main` corre [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
 
 | Job | Qué revisa |
 |---|---|
 | `origen` | Solo en PRs hacia `main`: que vengan de `dev`. |
 | `calidad` | `ruff` y las pruebas con una base PostgreSQL temporal. Falla si la cobertura de `dominio/` y `casos_de_uso/` baja del 80 %. |
-| `punta_a_punta` | Levanta el sistema con Docker Compose y corre las pruebas marcadas con `@pytest.mark.e2e`. |
+| `punta_a_punta` | Después de `calidad`: levanta el sistema con Docker Compose y corre las pruebas marcadas con `@pytest.mark.e2e`. |
+| `publicar` | Solo en push a `dev` o `main`, después de `punta_a_punta`: construye las imágenes, revisa que `/health` devuelva el SHA del commit y las sube a `ghcr.io/<dueño>/reservau-api` y `reservau-web` con dos etiquetas, el SHA y el ambiente (`dev` o `prod`). |
+| `desplegar` | Después de `publicar`: le pide a Render que use las imágenes de ese commit. En `dev` es automático; en `main` espera la aprobación del ambiente `prod`. Un despliegue a la vez por ambiente. |
+| `humo` | Después de `desplegar`, máximo 5 minutos: espera a que `/health` muestre el SHA del commit y el ambiente correcto, y revisa que la web responda 200. No crea datos. |
 
 Para correr lo mismo que `calidad` en tu computadora:
 
 ```bash
-python -m pip install -r requirements-dev.txt
+python -m pip install -r requirements-dev.txt -r web/requirements.txt
 ruff check .
 pytest -m "not e2e" --cov --cov-report=term-missing
 ```
