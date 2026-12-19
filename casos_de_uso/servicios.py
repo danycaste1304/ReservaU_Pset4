@@ -146,7 +146,7 @@ class ServicioReservaU:
                                            "texto": f"Oferta {oferta.id}: vence en 15 minutos"})
 
     def _emitir(self, calendarios, evento, reserva):
-        # Una mitad afecta tambi?n a la cancha completa. El calendario de la
+        # Una mitad afecta también a la cancha completa. El calendario de la
         # mitad emite ese aviso sin crear un calendario auxiliar para la cancha.
         destinos = {r: calendarios[r] for r in reserva.ocupados}
         for recurso in self.recursos.values():
