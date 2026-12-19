@@ -4,7 +4,6 @@ from uuid import uuid4
 from dominio.modelo import (
     GARANTIA_CANCHA,
     Bloqueo,
-    CalendarioRecurso,
     ConfiguracionReglas,
     FabricaReservas,
     Franja,
@@ -111,17 +110,19 @@ class ServicioReservaU:
         self.franjas_liberadas.publicar("franja_liberada", {"recurso": recurso,
                                                             "franja": franja})
 
-    def _avisar(self, evento, recurso, franja, aceptada=None):
-        calendario = CalendarioRecurso(recurso)
-        # ListaEspera escucha los cambios del calendario. La oferta se crea
-        # después mediante un trabajador para poder reintentar en otro servidor.
-        calendario.suscribir(evento, self.cache.invalidar)
-        if evento == "ocupada":
-            calendario.suscribir(evento, lambda r, f: self._cerrar_oferta_al_ocupar(r, f, aceptada))
-        else:
-            calendario.suscribir(evento, self._encolar_franja_liberada)
+    def _observar(self, evento, aceptada=None):
+        def suscribir(calendario):
+            calendario.suscribir(evento, self.cache.invalidar)
+            if evento == "ocupada":
+                calendario.suscribir(evento, lambda r, f: self._cerrar_oferta_al_ocupar(r, f, aceptada))
+            else:
+                calendario.suscribir(evento, self._encolar_franja_liberada)
+
+        return self.repo.observar_calendarios(suscribir)
+
+    def _avisar(self, calendario, evento, franja, destino=None):
         try:
-            calendario.avisar(evento, franja)
+            calendario.avisar(evento, franja, destino)
         except Exception as exc:
             # El cambio ya se confirmó: un observador fallido no cambia la respuesta.
             self.fallos_observer.append(str(exc))
@@ -144,22 +145,18 @@ class ServicioReservaU:
             self.avisos.publicar("aviso", {"sede": objeto.sede, "destinatario": oferta.estudiante,
                                            "texto": f"Oferta {oferta.id}: vence en 15 minutos"})
 
-    def _emitir_ocupacion(self, reserva, aceptada=None):
-        candidatos = {reserva.recurso, *reserva.ocupados}
-        for recurso in list(self.recursos.values()):
-            if set(recurso.ids_ocupacion()) & candidatos:
-                candidatos.add(recurso.id)
-        for recurso in candidatos:
-            self._avisar("ocupada", recurso, reserva.franja, aceptada)
-
-    def _emitir_liberacion(self, reserva):
-        # Los eventos salen solo después del commit del repositorio.
-        candidatos = {reserva.recurso, *reserva.ocupados}
-        for recurso in list(self.recursos.values()):
-            if set(recurso.ids_ocupacion()) & candidatos:
-                candidatos.add(recurso.id)
-        for recurso in candidatos:
-            self._avisar("liberada", recurso, reserva.franja)
+    def _emitir(self, calendarios, evento, reserva):
+        # Una mitad afecta tambi?n a la cancha completa. El calendario de la
+        # mitad emite ese aviso sin crear un calendario auxiliar para la cancha.
+        destinos = {r: calendarios[r] for r in reserva.ocupados}
+        for recurso in self.recursos.values():
+            if recurso.id not in destinos:
+                for ocupado in recurso.ids_ocupacion():
+                    if ocupado in destinos:
+                        destinos[recurso.id] = destinos[ocupado]
+                        break
+        for destino, calendario in destinos.items():
+            self._avisar(calendario, evento, reserva.franja, destino)
 
     def reservar(self, token, recurso_id, franja, parte=None, equipos=(),
                 seleccion_en=None, oferta_id=None, serie=None, id_reserva=None):
@@ -179,7 +176,10 @@ class ServicioReservaU:
                                        self.reloj.ahora(), id_reserva, serie)
         requiere_garantia = recurso.tipo in ("cancha", "media_cancha") and reserva.tipo == "regular"
 
+        calendarios = {}
+
         def confirmar():
+            nonlocal calendarios
             # La caché nunca decide una confirmación. El repositorio consulta el agregado.
             self.repo.validar([reserva])
             if requiere_garantia:
@@ -187,7 +187,8 @@ class ServicioReservaU:
                 # Un reintento reutiliza la misma clave; si la red falla, la reserva no se confirma.
                 self.pagos.cobrar(reserva.id, GARANTIA_CANCHA, f"reserva:{reserva.id}", cuerpo)
             try:
-                self.repo.confirmar([reserva])
+                with self._observar("ocupada", oferta_id) as calendarios:
+                    self.repo.confirmar([reserva])
             except Exception:
                 if requiere_garantia:
                     self.resultados_pago.publicar("resultado", {"idReserva": reserva.id,
@@ -207,7 +208,7 @@ class ServicioReservaU:
                 raise
         else:
             confirmar()
-        self._emitir_ocupacion(reserva, aceptada=oferta_id)
+        self._emitir(calendarios, "ocupada", reserva)
         self.avisos.publicar("aviso", {"sede": recurso.sede, "destinatario": usuario.email,
                                        "idReserva": reserva.id,
                                        "texto": f"Reserva {reserva.id} confirmada"})
@@ -236,11 +237,12 @@ class ServicioReservaU:
                                                    self.reloj.ahora(), serie=serie,
                                                    notas=solicitud.notas))
         try:
-            self.repo.confirmar(reservas)
+            with self._observar("ocupada") as calendarios:
+                self.repo.confirmar(reservas)
         except ValueError as exc:
             raise ValueError(f"Serie rechazada sin reservas parciales: {exc}") from exc
         for reserva in reservas:
-            self._emitir_ocupacion(reserva)
+            self._emitir(calendarios, "ocupada", reserva)
         self.avisos.publicar("aviso", {"sede": recurso.sede, "destinatario": usuario.email,
                                        "idReserva": reservas[0].id,
                                        "texto": f"Serie {serie} confirmada: {semanas} semanas"})
@@ -264,7 +266,8 @@ class ServicioReservaU:
         estado = "ANULADA" if administrativo else politica_cancelacion(reserva.tipo).resultado(
             reserva.franja.inicio, self.reloj.ahora())
         try:
-            nueva = self.repo.cambiar_estado(identificador, estado, self.reloj.ahora())
+            with self._observar("liberada") as calendarios:
+                nueva = self.repo.cambiar_estado(identificador, estado, self.reloj.ahora())
         except ValueError:
             # Un reintento concurrente puede llegar después del cierre original.
             actual = self.repo.obtener(identificador)
@@ -273,7 +276,7 @@ class ServicioReservaU:
             raise
         if estado == "NO_SHOW":
             self.usuarios.obtener(reserva.estudiante).registrar_no_show(self.reloj.ahora())
-        self._emitir_liberacion(nueva)
+        self._emitir(calendarios, "liberada", nueva)
         sede = self.recursos[reserva.recurso].sede
         self.avisos.publicar("aviso", {"sede": sede, "destinatario": reserva.estudiante,
                                        "idReserva": identificador,
@@ -298,9 +301,10 @@ class ServicioReservaU:
                 for ocupado in recurso.ids_ocupacion():
                     clones.append(plantilla.clonar_para(ocupado, franja))
                     cambios.add((ocupado, franja))
-        afectados = self.repo.bloquear(clones)
+        with self._observar("ocupada") as calendarios:
+            afectados = self.repo.bloquear(clones)
         for ocupado, franja in cambios:
-            self._avisar("ocupada", ocupado, franja)
+            self._avisar(calendarios[ocupado], "ocupada", franja)
         for reserva in afectados:
             self.avisos.publicar("aviso", {"sede": self.recursos[reserva.recurso].sede,
                                            "destinatario": reserva.estudiante,

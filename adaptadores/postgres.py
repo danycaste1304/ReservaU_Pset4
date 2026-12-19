@@ -2,13 +2,13 @@
 
 import json
 import secrets
-from dataclasses import replace
 from datetime import datetime
 
 import psycopg
 from psycopg.rows import dict_row
 
 from adaptadores.infraestructura import ErrorClaveReutilizada, RespuestaPerdida
+from adaptadores.repositorios import RepositorioConCalendarios
 from dominio.modelo import CalendarioRecurso, Franja, Reserva, Usuario
 
 
@@ -55,10 +55,11 @@ class BasePostgreSQL:
         return psycopg.connect(self.url, row_factory=dict_row, autocommit=autocommit)
 
 
-class RepositorioPostgreSQL:
+class RepositorioPostgreSQL(RepositorioConCalendarios):
     """Mismo contrato que memoria y SQLite, con bloqueo transaccional compartido."""
 
     def __init__(self, base):
+        super().__init__()
         self.base = base
         self.lecturas_disponibilidad = 0
 
@@ -94,16 +95,19 @@ class RepositorioPostgreSQL:
         ):
             raise ValueError("Identificador de reserva repetido")
 
-    def _validar(self, c, reservas, numerar=False):
+    def _validar(self, c, reservas, escritura=False):
         self._validar_ids(c, reservas)
         calendarios = {}
         for semana, reserva in enumerate(reservas, 1):
             for recurso in reserva.ocupados:
-                calendario = calendarios.setdefault(recurso, self._calendario(c, recurso))
+                if recurso not in calendarios:
+                    calendarios[recurso] = (self._para_escritura(recurso, c) if escritura
+                                             else self._calendario(c, recurso))
+                calendario = calendarios[recurso]
                 try:
                     calendario.agregar(reserva)
                 except ValueError as exc:
-                    if numerar and len(reservas) > 1:
+                    if escritura and len(reservas) > 1:
                         raise ValueError(f"Semana {semana}: {exc}") from exc
                     raise
 
@@ -115,7 +119,7 @@ class RepositorioPostgreSQL:
     def confirmar(self, reservas):
         with self.base.conectar() as c:
             self._bloquear_escrituras(c)
-            self._validar(c, reservas, numerar=True)
+            self._validar(c, reservas, escritura=True)
             for r in reservas:
                 c.execute("""INSERT INTO reservas VALUES
                     (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
@@ -147,26 +151,23 @@ class RepositorioPostgreSQL:
             fila = c.execute("SELECT * FROM reservas WHERE id=%s", (identificador,)).fetchone()
             if fila is None or fila["estado"] != "ACTIVA":
                 raise ValueError("La reserva no está activa")
+            nueva = self._cerrar(self._reserva(fila), estado, instante, c)
             c.execute("UPDATE reservas SET estado=%s, cerrada=%s WHERE id=%s",
                       (estado, instante.isoformat(), identificador))
-        return replace(self._reserva(fila), estado=estado, cerrada_en=instante)
+        return nueva
 
     def bloquear(self, bloqueos):
         with self.base.conectar() as c:
             self._bloquear_escrituras(c)
+            afectados = self._aplicar_bloqueos(bloqueos, c)
             for b in bloqueos:
                 c.execute("INSERT INTO bloqueos VALUES (%s,%s,%s,%s,%s)",
                           (b.recurso, b.franja.inicio.isoformat(), b.franja.fin.isoformat(),
                            b.motivo, json.dumps(b.equipo_montaje)))
-            afectados = []
-            for fila in c.execute("SELECT * FROM reservas WHERE estado='ACTIVA'"):
-                reserva = self._reserva(fila)
-                if any(b.recurso in reserva.ocupados and b.franja.se_solapa(reserva.franja)
-                       for b in bloqueos):
-                    instante = bloqueos[0].aplicado_en
-                    c.execute("UPDATE reservas SET estado='ANULADA', cerrada=%s WHERE id=%s",
-                              (instante.isoformat() if instante else None, reserva.id))
-                    afectados.append(replace(reserva, estado="ANULADA", cerrada_en=instante))
+            for reserva in afectados:
+                instante = reserva.cerrada_en
+                c.execute("UPDATE reservas SET estado='ANULADA', cerrada=%s WHERE id=%s",
+                          (instante.isoformat() if instante else None, reserva.id))
         return tuple(afectados)
 
     def historial(self, sede, inicio, fin):
