@@ -94,19 +94,12 @@ def _render_indicador_entorno(resp_salud: RespuestaAPI) -> dict[str, Any] | None
     return {"estado": estado, "entorno": entorno, "sha": sha}
 
 
-def _guardar_sesion(
-    token: str,
-    usuario: dict[str, Any],
-    sincronizar_selector: bool = False,
-) -> None:
+def _guardar_sesion(token: str, usuario: dict[str, Any]) -> None:
     st.session_state["token"] = token
     st.session_state["usuario_email"] = usuario["email"]
     st.session_state["usuario_rol"] = usuario.get("rol", "estudiante")
     st.session_state["usuario_equipo"] = usuario.get("equipo")
     st.session_state["claves_idempotencia"] = {}
-    if sincronizar_selector:
-        # El selectbox ya fue instanciado en este ciclo; se aplica antes de crearlo en el rerun.
-        st.session_state["selector_usuario_pendiente"] = usuario["email"]
 
 
 def _limpiar_sesion() -> None:
@@ -116,7 +109,6 @@ def _limpiar_sesion() -> None:
         "usuario_rol",
         "usuario_equipo",
         "claves_idempotencia",
-        "selector_usuario_pendiente",
     ):
         st.session_state.pop(campo, None)
 
@@ -146,10 +138,7 @@ def _render_sidebar(cliente: ClienteReservaU) -> list[dict[str, Any]]:
     if usuarios:
         emails = list(usuarios_por_email.keys())
         actual = st.session_state.get("usuario_email")
-        pendiente = st.session_state.pop("selector_usuario_pendiente", None)
-        if pendiente in emails:
-            st.session_state["selector_usuario"] = pendiente
-        elif st.session_state.get("selector_usuario") not in emails:
+        if st.session_state.get("selector_usuario") not in emails:
             st.session_state["selector_usuario"] = (
                 actual if actual in emails else emails[0]
             )
@@ -207,31 +196,6 @@ def _render_sidebar(cliente: ClienteReservaU) -> list[dict[str, Any]]:
                     st.rerun()
                 else:
                     st.sidebar.error(resp_reg.error or "No se pudo registrar el usuario.")
-
-    with st.sidebar.expander("Entrar con contraseña"):
-        with st.form("form_login_clave", clear_on_submit=True):
-            email_login = st.text_input("Correo", key="login_email")
-            clave_login = st.text_input("Contraseña", type="password", key="login_clave")
-            enviar_login = st.form_submit_button("Iniciar sesión")
-        if enviar_login:
-            if not email_login.strip() or not clave_login:
-                st.sidebar.warning("Ingresa correo y contraseña.")
-            else:
-                resp_login = cliente.iniciar_sesion(email_login.strip(), clave_login)
-                token = (resp_login.datos or {}).get("token") if resp_login.ok else None
-                if token:
-                    info = usuarios_por_email.get(
-                        email_login.strip(),
-                        {"email": email_login.strip(), "rol": "estudiante", "equipo": None},
-                    )
-                    _guardar_sesion(token, info, sincronizar_selector=True)
-                    st.session_state["mensaje_flash"] = (
-                        "success",
-                        f"Sesión iniciada como {info['email']}.",
-                    )
-                    st.rerun()
-                else:
-                    st.sidebar.error(resp_login.error or "Credenciales inválidas.")
 
     return usuarios
 

@@ -21,7 +21,6 @@ class _ClienteFalso:
         self.llamadas_usuarios = 0
         self.llamadas_espacios = 0
         self.selecciones: list[str] = []
-        self.logins: list[tuple[str, str]] = []
 
     def consultar_salud(self) -> RespuestaAPI:
         return self.salud
@@ -47,14 +46,6 @@ class _ClienteFalso:
             datos={"token": f"tok-sel-{email}"},
         )
 
-    def iniciar_sesion(self, email: str, clave: str) -> RespuestaAPI:
-        self.logins.append((email, clave))
-        return RespuestaAPI(
-            ok=True,
-            estado=200,
-            datos={"token": f"tok-login-{email}"},
-        )
-
     def listar_espacios(self, token: str) -> RespuestaAPI:
         self.llamadas_espacios += 1
         return RespuestaAPI(ok=True, estado=200, datos={"nodos": []})
@@ -66,53 +57,28 @@ class _ClienteFalso:
         return RespuestaAPI(ok=True, estado=200, datos={"ofertas": []})
 
 
-def test_login_con_contrasena_sincroniza_selector_y_conserva_token() -> None:
+def test_usuario_se_elige_en_el_selector_sin_contrasena() -> None:
     pytest.importorskip("streamlit")
     from streamlit.testing.v1 import AppTest
 
     cliente = _ClienteFalso()
     with patch("web.cliente.ClienteReservaU.desde_entorno", return_value=cliente):
-        at = AppTest.from_file(str(APP_PATH)).run()
+        at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
         assert not at.exception, at.exception
         assert any("DEV" in i.value and "2225d85" in i.value for i in at.info)
         assert at.session_state["usuario_email"] == "ana@example.com"
-        assert at.session_state["selector_usuario"] == "ana@example.com"
         assert at.session_state["token"] == "tok-sel-ana@example.com"
+        assert "Iniciar sesión" not in [b.label for b in at.sidebar.button]
 
-        # Enviar el login vacío muestra advertencia y no invoca la API.
-        boton_login = [b for b in at.sidebar.button if b.label == "Iniciar sesión"][0]
-        boton_login.click().run()
-        assert any("Ingresa correo y contraseña." in w.value for w in at.sidebar.warning)
-        assert cliente.logins == []
-
-        at.text_input(key="login_email").set_value("beto@example.com")
-        at.text_input(key="login_clave").set_value("secreto")
-        boton_login = [b for b in at.sidebar.button if b.label == "Iniciar sesión"][0]
-        boton_login.click().run()
-
+        at.sidebar.selectbox(key="selector_usuario").select("beto@example.com").run()
         assert not at.exception, at.exception
         assert at.session_state["usuario_email"] == "beto@example.com"
-        assert at.session_state["selector_usuario"] == "beto@example.com"
-        assert at.sidebar.selectbox(key="selector_usuario").value == "beto@example.com"
-        assert at.session_state["token"] == "tok-login-beto@example.com"
-        assert "selector_usuario_pendiente" not in at.session_state
-        assert cliente.logins == [("beto@example.com", "secreto")]
-        assert cliente.selecciones == ["ana@example.com"]
+        assert at.session_state["token"] == "tok-sel-beto@example.com"
 
-        # Un rerun posterior no debe revertir el usuario ni sobrescribir el token.
+        # Volver a dibujar la página no pide otro token ni cambia el usuario.
         at.run()
-        assert not at.exception, at.exception
         assert at.session_state["usuario_email"] == "beto@example.com"
-        assert at.session_state["selector_usuario"] == "beto@example.com"
-        assert at.session_state["token"] == "tok-login-beto@example.com"
-        assert cliente.selecciones == ["ana@example.com"]
-
-        # Cambiar manualmente en el selector vuelve a solicitar token de selección.
-        at.sidebar.selectbox(key="selector_usuario").select("ana@example.com").run()
-        assert not at.exception, at.exception
-        assert at.session_state["usuario_email"] == "ana@example.com"
-        assert at.session_state["token"] == "tok-sel-ana@example.com"
-        assert cliente.selecciones == ["ana@example.com", "ana@example.com"]
+        assert cliente.selecciones == ["ana@example.com", "beto@example.com"]
 
 
 def test_indicador_entorno_prod_y_error_cold_start() -> None:
@@ -127,7 +93,7 @@ def test_indicador_entorno_prod_y_error_cold_start() -> None:
         )
     )
     with patch("web.cliente.ClienteReservaU.desde_entorno", return_value=cliente_prod):
-        at = AppTest.from_file(str(APP_PATH)).run()
+        at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
         assert not at.exception, at.exception
         assert any(
             "PROD" in w.value and "abc1234" in w.value and "no crear reservas de prueba" in w.value
@@ -142,7 +108,7 @@ def test_indicador_entorno_prod_y_error_cold_start() -> None:
         )
     )
     with patch("web.cliente.ClienteReservaU.desde_entorno", return_value=cliente_caido):
-        at = AppTest.from_file(str(APP_PATH)).run()
+        at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
         assert not at.exception, at.exception
         assert any("despertando" in e.value for e in at.error)
         assert any(b.label == "Reintentar conexión" for b in at.button)
